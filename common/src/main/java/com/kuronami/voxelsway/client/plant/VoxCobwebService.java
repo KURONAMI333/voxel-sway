@@ -234,7 +234,9 @@ public final class VoxCobwebService {
                     + Math.abs(e.sagZ - e.meshedSagZ);
             if (!e.meshedOnce || delta >= REMESH_THRESHOLD) {
                 SCRATCH_FIELD.reset(-10, -10, -10);
-                PlantTextureCache.rasterizeCobweb(SCRATCH_FIELD, tex16, e.sagX, e.sagY, e.sagZ);
+                double localSagX = (e.sagX - e.sagZ) * VoxelSwayClientRuntime.INV_SQRT2;
+                double localSagZ = (e.sagX + e.sagZ) * VoxelSwayClientRuntime.INV_SQRT2;
+                PlantTextureCache.rasterizeCobweb(SCRATCH_FIELD, tex16, localSagX, e.sagY, localSagZ);
                 VOXEL_MESHER.meshWithShadow(SCRATCH_FIELD, e.colorMesh, e.shadowMesh);
                 e.meshedSagX = e.sagX;
                 e.meshedSagY = e.sagY;
@@ -249,7 +251,8 @@ public final class VoxCobwebService {
             return;
         }
         DynamicBlockRegistry.retireSingle(e.colorMesh, e.shadowMesh,
-                e.pos.getX(), e.pos.getY(), e.pos.getZ(), e.cachedPackedLight, false);
+                e.pos.getX(), e.pos.getY(), e.pos.getZ(), 0.5f, 1.2f,
+                e.cachedPackedLight, false, true);
     }
 
     private static int maxEntriesFor(ReVoxQuality quality) {
@@ -411,7 +414,7 @@ public final class VoxCobwebService {
 
     public static void render(WorldPassBatch batch) {
         if (batch.shadowPass || !VoxelSwayConfigState.isCobwebsActive()
-                || ENTRIES.isEmpty() || !batch.hasBudget()) {
+                || ENTRIES.isEmpty() || !batch.hasServiceBudget()) {
             return;
         }
         double maxDistSq = 22.0 * 22.0;
@@ -419,16 +422,16 @@ public final class VoxCobwebService {
             if (!e.meshedOnce) {
                 continue;
             }
-            if (!batch.hasBudget()) {
+            if (!batch.hasServiceBudget()) {
                 break;
             }
             float offX = (float) (e.pos.getX() - batch.camPos.x);
             float offY = (float) (e.pos.getY() - batch.camPos.y);
             float offZ = (float) (e.pos.getZ() - batch.camPos.z);
-            if (!batch.isVisible(offX, offY, offZ, maxDistSq)) {
+            if (!batch.isVisible(offX + 0.5f, offY + 0.5f, offZ + 0.5f, 1.2f, maxDistSq)) {
                 continue;
             }
-            batch.submit(e.colorMesh, e.cachedPackedLight, offX, offY, offZ);
+            batch.submitRotated45(e.colorMesh, e.cachedPackedLight, offX, offY, offZ);
         }
     }
 

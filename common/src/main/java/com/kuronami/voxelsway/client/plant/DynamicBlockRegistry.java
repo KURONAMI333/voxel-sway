@@ -18,15 +18,11 @@ import net.minecraft.core.SectionPos;
  * Unified lookup, chunk-section invalidation, and short-lived retiring mesh overlap buffer across
  * all dynamic block services (pendulums, hanging plants, underwater plants, cobwebs, and foliage
  * parting).
- *
- * <p>When a dynamic block demotes back to vanilla (exiting radius, budget eviction, or config OFF),
- * its last baked mesh stays in the retiring queue for {@link #RETIRE_TTL_TICKS} ticks so the block
- * never vanishes while the chunk section rebuilds asynchronously.</p>
  */
 public final class DynamicBlockRegistry {
 
     public static final int RETIRE_TTL_TICKS = 8;
-    private static final int MAX_RETIRING = 256;
+    private static final int MAX_RETIRING = 512;
 
     private static final class RetiringItem {
         final BakedVoxelMesh singleColor;
@@ -37,13 +33,17 @@ public final class DynamicBlockRegistry {
         final double wx;
         final double wy;
         final double wz;
+        final float midYOffset;
+        final float boundRadius;
         final int packedLight;
         final boolean allowShadow;
+        final boolean rotate45;
         int ttl;
 
         RetiringItem(BakedVoxelMesh singleColor, BakedVoxelMesh singleShadow,
                      BakedVoxelMesh[] chunkColors, BakedVoxelMesh[] chunkShadows, int chunkCount,
-                     double wx, double wy, double wz, int packedLight, boolean allowShadow) {
+                     double wx, double wy, double wz, float midYOffset, float boundRadius,
+                     int packedLight, boolean allowShadow, boolean rotate45) {
             this.singleColor = singleColor;
             this.singleShadow = singleShadow;
             this.chunkColors = chunkColors;
@@ -52,8 +52,11 @@ public final class DynamicBlockRegistry {
             this.wx = wx;
             this.wy = wy;
             this.wz = wz;
+            this.midYOffset = midYOffset;
+            this.boundRadius = boundRadius;
             this.packedLight = packedLight;
             this.allowShadow = allowShadow;
+            this.rotate45 = rotate45;
             this.ttl = RETIRE_TTL_TICKS;
         }
     }
@@ -75,7 +78,8 @@ public final class DynamicBlockRegistry {
     }
 
     public static void retireSingle(BakedVoxelMesh colorMesh, BakedVoxelMesh shadowMesh,
-                                    double wx, double wy, double wz, int packedLight, boolean allowShadow) {
+                                    double wx, double wy, double wz, float midYOffset, float boundRadius,
+                                    int packedLight, boolean allowShadow, boolean rotate45) {
         if (colorMesh == null || colorMesh.quadCount() <= 0) {
             return;
         }
@@ -83,11 +87,12 @@ public final class DynamicBlockRegistry {
             RETIRING.remove(0);
         }
         RETIRING.add(new RetiringItem(colorMesh, shadowMesh, null, null, 0,
-                wx, wy, wz, packedLight, allowShadow));
+                wx, wy, wz, midYOffset, boundRadius, packedLight, allowShadow, rotate45));
     }
 
     public static void retireChunks(BakedVoxelMesh[] colorChunks, BakedVoxelMesh[] shadowChunks, int chunkCount,
-                                    double wx, double wy, double wz, int packedLight, boolean allowShadow) {
+                                    double wx, double wy, double wz, float midYOffset, float boundRadius,
+                                    int packedLight, boolean allowShadow, boolean rotate45) {
         if (colorChunks == null || chunkCount <= 0) {
             return;
         }
@@ -105,7 +110,7 @@ public final class DynamicBlockRegistry {
             RETIRING.remove(0);
         }
         RETIRING.add(new RetiringItem(null, null, colorChunks, shadowChunks, chunkCount,
-                wx, wy, wz, packedLight, allowShadow));
+                wx, wy, wz, midYOffset, boundRadius, packedLight, allowShadow, rotate45));
     }
 
     public static void tickRetiring() {
@@ -126,11 +131,11 @@ public final class DynamicBlockRegistry {
     }
 
     public static void renderRetiring(WorldPassBatch batch) {
-        if (RETIRING.isEmpty() || !batch.hasBudget()) {
+        if (RETIRING.isEmpty() || !batch.hasServiceBudget()) {
             return;
         }
         for (int i = 0; i < RETIRING.size(); i++) {
-            if (!batch.hasBudget()) {
+            if (!batch.hasServiceBudget()) {
                 break;
             }
             RetiringItem item = RETIRING.get(i);
@@ -140,19 +145,28 @@ public final class DynamicBlockRegistry {
             float offX = (float) (item.wx - batch.camPos.x);
             float offY = (float) (item.wy - batch.camPos.y);
             float offZ = (float) (item.wz - batch.camPos.z);
-            if (!batch.isVisible(offX, offY, offZ, 26.0 * 26.0)) {
+            if (!batch.isVisible(offX + 0.5f, offY + item.midYOffset, offZ + 0.5f,
+                    item.boundRadius, 28.0 * 28.0)) {
                 continue;
             }
             if (item.singleColor != null) {
                 BakedVoxelMesh mesh = batch.shadowPass ? item.singleShadow : item.singleColor;
-                batch.submit(mesh, item.packedLight, offX, offY, offZ);
+                if (item.rotate45) {
+                    batch.submitRotated45(mesh, item.packedLight, offX, offY, offZ);
+                } else {
+                    batch.submit(mesh, item.packedLight, offX, offY, offZ);
+                }
             } else if (item.chunkColors != null) {
                 BakedVoxelMesh[] arr = batch.shadowPass ? item.chunkShadows : item.chunkColors;
                 if (arr == null) {
                     continue;
                 }
                 for (int c = 0; c < item.chunkCount; c++) {
-                    batch.submit(arr[c], item.packedLight, offX, offY, offZ);
+                    if (item.rotate45) {
+                        batch.submitRotated45(arr[c], item.packedLight, offX, offY, offZ);
+                    } else {
+                        batch.submit(arr[c], item.packedLight, offX, offY, offZ);
+                    }
                 }
             }
         }
@@ -165,9 +179,6 @@ public final class DynamicBlockRegistry {
         mc.levelRenderer.setSectionDirty(pos.getX() >> 4, pos.getY() >> 4, pos.getZ() >> 4);
     }
 
-    /**
-     * Marks every chunk section spanned by a downward column starting at {@code topPos}.
-     */
     public static void markColumnSectionsDirty(Minecraft mc, BlockPos topPos, int blockSpan) {
         if (mc == null || mc.levelRenderer == null || topPos == null) {
             return;
@@ -181,9 +192,6 @@ public final class DynamicBlockRegistry {
         }
     }
 
-    /**
-     * Marks every chunk section covered by an inclusive vertical block range {@code [minY..maxY]}.
-     */
     public static void markVerticalRangeDirty(Minecraft mc, int x, int minY, int maxY, int z) {
         if (mc == null || mc.levelRenderer == null) {
             return;
@@ -199,10 +207,6 @@ public final class DynamicBlockRegistry {
         }
     }
 
-    /**
-     * Marks the chunk section for every position in {@code positions} with per-section deduplication
-     * so bulk promotion/demotion triggers at most one rebuild per section.
-     */
     public static void markSectionsDirtyBatch(Minecraft mc, Collection<BlockPos> positions) {
         if (mc == null || mc.levelRenderer == null || positions == null || positions.isEmpty()) {
             return;

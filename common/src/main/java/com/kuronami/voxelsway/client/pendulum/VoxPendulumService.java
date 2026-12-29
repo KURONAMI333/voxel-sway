@@ -282,15 +282,17 @@ public final class VoxPendulumService {
     }
 
     private static void retireEntry(Entry e) {
+        float midY = -e.totalBlocks() * 0.5f;
+        float radius = e.totalBlocks() * 0.5f + 1.0f;
         BakedVoxelMesh[] cChunks = e.useStaticHold ? e.staticChainChunks : e.chainChunks;
         BakedVoxelMesh[] cShadows = e.useStaticHold ? e.staticChainShadowChunks : e.chainShadowChunks;
         DynamicBlockRegistry.retireChunks(cChunks, cShadows, MAX_CHAIN_CHUNKS,
-                e.pivot.x, e.pivot.y, e.pivot.z, e.cachedPackedLight, true);
+                e.pivot.x, e.pivot.y, e.pivot.z, midY, radius, e.cachedPackedLight, true, false);
         if (e.hasLantern) {
             BakedVoxelMesh lMesh = e.useStaticHold ? e.staticLanternMesh : e.lanternMesh;
             BakedVoxelMesh lShadow = e.useStaticHold ? e.staticLanternShadow : e.lanternShadow;
             DynamicBlockRegistry.retireSingle(lMesh, lShadow,
-                    e.pivot.x, e.pivot.y, e.pivot.z, e.cachedPackedLight, true);
+                    e.pivot.x, e.pivot.y, e.pivot.z, midY, radius, e.cachedPackedLight, true, false);
         }
     }
 
@@ -835,18 +837,19 @@ public final class VoxPendulumService {
 
     public static void render(WorldPassBatch batch) {
         if (!VoxelSwayConfigState.isHangingChainsAndLanternsActive()
-                || PENDULUMS.isEmpty() || !batch.hasBudget()) {
+                || PENDULUMS.isEmpty() || !batch.hasServiceBudget()) {
             return;
         }
         double maxDistSq = batch.shadowPass ? (48.0 * 48.0) : (128.0 * 128.0);
         for (Entry e : PENDULUMS.values()) {
-            if (!batch.hasBudget()) {
+            if (!batch.hasServiceBudget()) {
                 break;
             }
             float offX = (float) (e.pivot.x - batch.camPos.x);
             float offY = (float) (e.pivot.y - batch.camPos.y);
             float offZ = (float) (e.pivot.z - batch.camPos.z);
-            if (!batch.isVisible(offX, offY, offZ, maxDistSq)) {
+            float halfSpan = e.totalBlocks() * 0.5f;
+            if (!batch.isVisible(offX, offY - halfSpan, offZ, halfSpan + 1.0f, maxDistSq)) {
                 continue;
             }
             BakedVoxelMesh[] cChunks = e.useStaticHold

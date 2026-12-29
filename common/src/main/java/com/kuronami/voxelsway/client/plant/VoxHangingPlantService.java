@@ -269,8 +269,11 @@ public final class VoxHangingPlantService {
         if (!e.meshedOnce) {
             return;
         }
+        float midY = e.upward ? (e.length * 0.5f) : (-e.length * 0.5f);
+        float radius = e.length * 0.5f + 1.0f;
+        boolean rot45 = e.kind != PlantKind.VINE;
         DynamicBlockRegistry.retireChunks(e.colorChunks, e.shadowChunks, e.chunkCount,
-                e.anchorX, e.anchorY, e.anchorZ, e.cachedPackedLight, true);
+                e.anchorX, e.anchorY, e.anchorZ, midY, radius, e.cachedPackedLight, true, rot45);
     }
 
     private static int maxEntriesFor(ReVoxQuality quality) {
@@ -749,8 +752,11 @@ public final class VoxHangingPlantService {
             return;
         }
 
-        double tipOffX = Math.sin(tx) * e.length;
-        double tipOffZ = Math.sin(tz) * e.length;
+        double worldTipX = Math.sin(tx) * e.length;
+        double worldTipZ = Math.sin(tz) * e.length;
+        // Transform tip sway into -45 deg local frame so +45 deg Y submit restores exact world sway.
+        double tipOffX = (worldTipX - worldTipZ) * VoxelSwayClientRuntime.INV_SQRT2;
+        double tipOffZ = (worldTipX + worldTipZ) * VoxelSwayClientRuntime.INV_SQRT2;
         boolean ceilingHung = !e.upward;
 
         for (int c = 0; c < e.chunkCount; c++) {
@@ -787,7 +793,7 @@ public final class VoxHangingPlantService {
 
     public static void render(WorldPassBatch batch) {
         if (!VoxelSwayConfigState.isHangingPlantsActive()
-                || ENTRIES.isEmpty() || !batch.hasBudget()) {
+                || ENTRIES.isEmpty() || !batch.hasServiceBudget()) {
             return;
         }
         double maxDistSq = batch.shadowPass ? (16.0 * 16.0) : (24.0 * 24.0);
@@ -795,18 +801,25 @@ public final class VoxHangingPlantService {
             if (!e.meshedOnce) {
                 continue;
             }
-            if (!batch.hasBudget()) {
+            if (!batch.hasServiceBudget()) {
                 break;
             }
             float offX = (float) (e.anchorX - batch.camPos.x);
             float offY = (float) (e.anchorY - batch.camPos.y);
             float offZ = (float) (e.anchorZ - batch.camPos.z);
-            if (!batch.isVisible(offX, offY, offZ, maxDistSq)) {
+            float halfSpan = e.length * 0.5f;
+            float midOffY = e.upward ? (offY + halfSpan) : (offY - halfSpan);
+            if (!batch.isVisible(offX + 0.5f, midOffY, offZ + 0.5f, halfSpan + 1.0f, maxDistSq)) {
                 continue;
             }
+            boolean rot45 = e.kind != PlantKind.VINE;
             for (int c = 0; c < e.chunkCount; c++) {
                 BakedVoxelMesh mesh = batch.shadowPass ? e.shadowChunks[c] : e.colorChunks[c];
-                batch.submit(mesh, e.cachedPackedLight, offX, offY, offZ);
+                if (rot45) {
+                    batch.submitRotated45(mesh, e.cachedPackedLight, offX, offY, offZ);
+                } else {
+                    batch.submit(mesh, e.cachedPackedLight, offX, offY, offZ);
+                }
             }
         }
     }

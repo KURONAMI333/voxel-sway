@@ -5,6 +5,7 @@ import com.kuronami.revox.core.grid.VoxelField;
 import com.kuronami.revox.core.mesh.BakedVoxelMesh;
 import com.kuronami.revox.core.mesh.VoxelMesher;
 import com.kuronami.revox.impl.client.ReVoxEngine;
+import com.kuronami.voxelsway.client.VoxelSwayClientRuntime;
 import com.kuronami.voxelsway.client.VoxelSwayClientRuntime.WorldPassBatch;
 import com.kuronami.voxelsway.client.config.VoxelSwayConfigState;
 import java.util.ArrayList;
@@ -292,11 +293,13 @@ public final class VoxUnderwaterPlantService {
         if (!e.meshedOnce) {
             return;
         }
+        float halfSpan = e.length * 0.5f;
         DynamicBlockRegistry.retireChunks(e.colorChunks, e.shadowChunks, e.chunkCount,
                 e.bottomPos.getX() + e.visualOffset.x,
                 e.bottomPos.getY() + e.visualOffset.y,
                 e.bottomPos.getZ() + e.visualOffset.z,
-                e.cachedPackedLight, false);
+                halfSpan, halfSpan + 1.0f,
+                e.cachedPackedLight, false, true);
     }
 
     private static int maxEntriesFor(ReVoxQuality quality) {
@@ -613,7 +616,9 @@ public final class VoxUnderwaterPlantService {
         }
     }
 
-    private static void remeshEntry(Entry e, double tipOffX, double tipOffZ) {
+    private static void remeshEntry(Entry e, double worldTipX, double worldTipZ) {
+        double tipOffX = (worldTipX - worldTipZ) * VoxelSwayClientRuntime.INV_SQRT2;
+        double tipOffZ = (worldTipX + worldTipZ) * VoxelSwayClientRuntime.INV_SQRT2;
         double angle = Math.atan2(Math.sqrt(tipOffX * tipOffX + tipOffZ * tipOffZ), Math.max(1, e.length));
         double yComp = Math.cos(angle * 0.65);
 
@@ -647,7 +652,7 @@ public final class VoxUnderwaterPlantService {
     public static void render(WorldPassBatch batch) {
         // Submerged kelp/seagrass skips Iris shadow pass to keep frame-time lean.
         if (batch.shadowPass || !VoxelSwayConfigState.isUnderwaterPlantsActive()
-                || ENTRIES.isEmpty() || !batch.hasBudget()) {
+                || ENTRIES.isEmpty() || !batch.hasServiceBudget()) {
             return;
         }
         double maxDistSq = 22.0 * 22.0;
@@ -655,17 +660,18 @@ public final class VoxUnderwaterPlantService {
             if (!e.meshedOnce) {
                 continue;
             }
-            if (!batch.hasBudget()) {
+            if (!batch.hasServiceBudget()) {
                 break;
             }
             float offX = (float) (e.bottomPos.getX() + e.visualOffset.x - batch.camPos.x);
             float offY = (float) (e.bottomPos.getY() + e.visualOffset.y - batch.camPos.y);
             float offZ = (float) (e.bottomPos.getZ() + e.visualOffset.z - batch.camPos.z);
-            if (!batch.isVisible(offX, offY, offZ, maxDistSq)) {
+            float halfSpan = e.length * 0.5f;
+            if (!batch.isVisible(offX + 0.5f, offY + halfSpan, offZ + 0.5f, halfSpan + 1.0f, maxDistSq)) {
                 continue;
             }
             for (int c = 0; c < e.chunkCount; c++) {
-                batch.submit(e.colorChunks[c], e.cachedPackedLight, offX, offY, offZ);
+                batch.submitRotated45(e.colorChunks[c], e.cachedPackedLight, offX, offY, offZ);
             }
         }
     }

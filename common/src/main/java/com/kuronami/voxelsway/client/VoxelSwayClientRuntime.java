@@ -22,6 +22,7 @@ import com.kuronami.voxelsway.client.plant.VoxHangingPlantService;
 import com.kuronami.voxelsway.client.plant.VoxUnderwaterPlantService;
 import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.blaze3d.vertex.VertexConsumer;
+import com.mojang.math.Axis;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.renderer.LightTexture;
@@ -30,6 +31,7 @@ import net.minecraft.client.renderer.RenderType;
 import net.minecraft.core.BlockPos;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.phys.Vec3;
+import org.joml.Quaternionf;
 import org.joml.Vector3f;
 
 /**
@@ -38,21 +40,26 @@ import org.joml.Vector3f;
  */
 public final class VoxelSwayClientRuntime {
 
-    private static final int MAX_MAIN_PASS_QUADS = 36_000;
-    private static final int MAX_SHADOW_PASS_QUADS = 12_000;
+    public static final double INV_SQRT2 = 0.7071067811865476;
+    private static final Quaternionf ROT_Y_45 = Axis.YP.rotationDegrees(45.0f);
 
     private static final float[] WIND_SCRATCH = new float[3];
     private static final WorldPassBatch WORLD_BATCH = new WorldPassBatch();
     private static double simTimeSec;
     private static long simTick;
     private static ClientLevel lastLevel;
+    private static volatile int lastMainQuads;
+    private static volatile int lastShadowQuads;
+    private static volatile int lastBudgetDrops;
 
     /**
      * Reusable per-frame world render batch shared across all 5 world-space voxel services so
      * {@code RenderType.entitySolid(WHITE_16X16)} is flushed exactly once per render pass, with
-     * behind-camera frustum culling and a hard per-pass quad budget.
+     * midpoint+radius behind-camera culling, per-service reserved quad budgets, and 45-deg Y
+     * rotation support so greedy-meshed {@code +} cross plants match vanilla {@code X} silhouettes.
      */
     public static final class WorldPassBatch {
+        public PoseStack poseStack;
         public PoseStack.Pose pose;
         public MultiBufferSource bufferSource;
         public RenderType renderType;
@@ -65,14 +72,17 @@ public final class VoxelSwayClientRuntime {
         private float lookY;
         private float lookZ;
         private boolean cullBehind;
-        private int quadsSubmitted;
-        private int quadLimit;
+        private int totalQuadsSubmitted;
+        private int serviceQuadsSubmitted;
+        private int serviceQuadLimit;
+        private int budgetDrops;
 
-        void begin(PoseStack.Pose pose, MultiBufferSource bufferSource, RenderType rt,
+        void begin(PoseStack poseStack, MultiBufferSource bufferSource, RenderType rt,
                    ClientLevel level, Vec3 camPos,
                    float lookX, float lookY, float lookZ, boolean cullBehind,
                    boolean shadowPass, boolean isNether) {
-            this.pose = pose;
+            this.poseStack = poseStack;
+            this.pose = poseStack.last();
             this.bufferSource = bufferSource;
             this.renderType = rt;
             this.level = level;
@@ -84,52 +94,111 @@ public final class VoxelSwayClientRuntime {
             this.shadowPass = shadowPass;
             this.isNether = isNether;
             this.vc = null;
-            this.quadsSubmitted = 0;
-            this.quadLimit = shadowPass ? MAX_SHADOW_PASS_QUADS : MAX_MAIN_PASS_QUADS;
+            this.totalQuadsSubmitted = 0;
+            this.serviceQuadsSubmitted = 0;
+            this.serviceQuadLimit = Integer.MAX_VALUE;
+            this.budgetDrops = 0;
         }
 
-        public boolean hasBudget() {
-            return quadsSubmitted < quadLimit;
+        public void beginService(int mainLimit, int shadowLimit) {
+            this.serviceQuadsSubmitted = 0;
+            this.serviceQuadLimit = shadowPass ? shadowLimit : mainLimit;
         }
 
-        public boolean isVisible(float offX, float offY, float offZ, double maxDistSq) {
-            double distSq = (double) offX * offX + (double) offY * offY + (double) offZ * offZ;
-            if (distSq > maxDistSq) {
+        public boolean hasServiceBudget() {
+            return serviceQuadsSubmitted < serviceQuadLimit;
+        }
+
+        /**
+         * Midpoint + bounding-sphere visibility check so tall hanging columns or kelp are never
+         * culled when looking down/up past their anchor end.
+         */
+        public boolean isVisible(float centerOffX, float centerOffY, float centerOffZ,
+                                 float boundRadius, double maxDistSq) {
+            double distSq = (double) centerOffX * centerOffX
+                    + (double) centerOffY * centerOffY
+                    + (double) centerOffZ * centerOffZ;
+            double maxR = Math.sqrt(maxDistSq) + boundRadius;
+            if (distSq > maxR * maxR) {
                 return false;
             }
-            if (cullBehind && distSq > 6.25) {
-                double dot = offX * lookX + offY * lookY + offZ * lookZ;
-                if (dot < -0.25 * Math.sqrt(distSq)) {
-                    return false;
+            if (cullBehind) {
+                double nearGuard = boundRadius + 2.5;
+                if (distSq > nearGuard * nearGuard) {
+                    double dot = centerOffX * lookX + centerOffY * lookY + centerOffZ * lookZ;
+                    if (dot < -0.25 * Math.sqrt(distSq) - boundRadius) {
+                        return false;
+                    }
                 }
             }
             return true;
         }
 
         public void submit(BakedVoxelMesh mesh, int packedLight, float offX, float offY, float offZ) {
+            submitInternal(mesh, packedLight, offX, offY, offZ, false, false);
+        }
+
+        public void submitRotated45(BakedVoxelMesh mesh, int packedLight, float offX, float offY, float offZ) {
+            submitInternal(mesh, packedLight, offX, offY, offZ, true, false);
+        }
+
+        public void submitForce(BakedVoxelMesh mesh, int packedLight, float offX, float offY, float offZ,
+                                boolean rotate45) {
+            submitInternal(mesh, packedLight, offX, offY, offZ, rotate45, true);
+        }
+
+        private void submitInternal(BakedVoxelMesh mesh, int packedLight,
+                                    float offX, float offY, float offZ,
+                                    boolean rotate45, boolean bypassBudget) {
             if (mesh == null) {
                 return;
             }
             int qc = mesh.quadCount();
-            if (qc <= 0 || quadsSubmitted >= quadLimit) {
+            if (qc <= 0) {
+                return;
+            }
+            if (!bypassBudget && serviceQuadsSubmitted >= serviceQuadLimit) {
+                budgetDrops++;
                 return;
             }
             if (vc == null) {
                 vc = bufferSource.getBuffer(renderType);
             }
-            if (shadowPass) {
-                VoxelMeshSubmitter.submitShadow(mesh, pose, vc, LightTexture.FULL_BRIGHT, offX, offY, offZ);
+            if (rotate45) {
+                poseStack.pushPose();
+                poseStack.translate(offX + 0.5f, offY, offZ + 0.5f);
+                poseStack.mulPose(ROT_Y_45);
+                poseStack.translate(-0.5f, 0.0f, -0.5f);
+                PoseStack.Pose rotPose = poseStack.last();
+                if (shadowPass) {
+                    VoxelMeshSubmitter.submitShadow(mesh, rotPose, vc, LightTexture.FULL_BRIGHT, 0.0f, 0.0f, 0.0f);
+                } else {
+                    VoxelMeshSubmitter.submit(mesh, rotPose, vc, packedLight, false, isNether, 0.0f, 0.0f, 0.0f);
+                }
+                poseStack.popPose();
             } else {
-                VoxelMeshSubmitter.submit(mesh, pose, vc, packedLight, false, isNether, offX, offY, offZ);
+                if (shadowPass) {
+                    VoxelMeshSubmitter.submitShadow(mesh, pose, vc, LightTexture.FULL_BRIGHT, offX, offY, offZ);
+                } else {
+                    VoxelMeshSubmitter.submit(mesh, pose, vc, packedLight, false, isNether, offX, offY, offZ);
+                }
             }
-            quadsSubmitted += qc;
+            serviceQuadsSubmitted += qc;
+            totalQuadsSubmitted += qc;
         }
 
         void flush() {
             if (vc != null && bufferSource instanceof MultiBufferSource.BufferSource bs) {
                 bs.endBatch(renderType);
             }
+            if (shadowPass) {
+                lastShadowQuads = totalQuadsSubmitted;
+            } else {
+                lastMainQuads = totalQuadsSubmitted;
+                lastBudgetDrops = budgetDrops;
+            }
             this.vc = null;
+            this.poseStack = null;
             this.pose = null;
             this.bufferSource = null;
             this.level = null;
@@ -137,6 +206,18 @@ public final class VoxelSwayClientRuntime {
     }
 
     private VoxelSwayClientRuntime() {
+    }
+
+    public static int lastMainQuads() {
+        return lastMainQuads;
+    }
+
+    public static int lastShadowQuads() {
+        return lastShadowQuads;
+    }
+
+    public static int lastBudgetDrops() {
+        return lastBudgetDrops;
     }
 
     public static void onClientTick(Minecraft mc) {
@@ -217,7 +298,6 @@ public final class VoxelSwayClientRuntime {
         if (levelPoseStack == null || bufferSource == null || level == null || camPos == null) {
             return;
         }
-        PoseStack.Pose pose = levelPoseStack.last();
         RenderType rt = RenderType.entitySolid(VoxelMeshSubmitter.WHITE_16X16);
         boolean shadowPass = IrisCompat.isRenderingShadowPass();
         boolean isNether = level.dimension() == Level.NETHER;
@@ -238,13 +318,29 @@ public final class VoxelSwayClientRuntime {
         }
 
         WorldPassBatch batch = WORLD_BATCH;
-        batch.begin(pose, bufferSource, rt, level, camPos, lookX, lookY, lookZ, cullBehind, shadowPass, isNether);
-        VoxPendulumService.render(batch);
-        VoxHangingPlantService.render(batch);
-        VoxUnderwaterPlantService.render(batch);
-        VoxCobwebService.render(batch);
+        batch.begin(levelPoseStack, bufferSource, rt, level, camPos,
+                lookX, lookY, lookZ, cullBehind, shadowPass, isNether);
+
+        // Player-adjacent foliage renders first with its own dedicated reservation so distant
+        // pendulums or vines can never starve plants at the player's feet.
+        batch.beginService(20_000, 0);
         VoxFoliagePartingService.render(batch);
+
+        batch.beginService(6_000, 0);
+        VoxCobwebService.render(batch);
+
+        batch.beginService(20_000, 10_000);
+        VoxPendulumService.render(batch);
+
+        batch.beginService(18_000, 8_000);
+        VoxHangingPlantService.render(batch);
+
+        batch.beginService(16_000, 0);
+        VoxUnderwaterPlantService.render(batch);
+
+        batch.beginService(10_000, 4_000);
         DynamicBlockRegistry.renderRetiring(batch);
+
         batch.flush();
     }
 

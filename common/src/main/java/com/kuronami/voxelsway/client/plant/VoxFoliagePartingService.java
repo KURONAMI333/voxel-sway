@@ -5,6 +5,7 @@ import com.kuronami.revox.core.grid.VoxelField;
 import com.kuronami.revox.core.mesh.BakedVoxelMesh;
 import com.kuronami.revox.core.mesh.VoxelMesher;
 import com.kuronami.revox.impl.client.ReVoxEngine;
+import com.kuronami.voxelsway.client.VoxelSwayClientRuntime;
 import com.kuronami.voxelsway.client.VoxelSwayClientRuntime.WorldPassBatch;
 import com.kuronami.voxelsway.client.config.VoxelSwayConfigState;
 import java.util.ArrayList;
@@ -88,6 +89,7 @@ public final class VoxFoliagePartingService {
         final BlockState upperState;
         final boolean isTall;
         final boolean isCrop;
+        final boolean rotate45;
         final int tintRgb;
         final Vec3 visualOffset;
         final RestPair restPair;
@@ -112,6 +114,7 @@ public final class VoxFoliagePartingService {
             this.upperState = upperState;
             this.isTall = upperState != null;
             this.isCrop = DynamicBlockTargets.isCrop(lowerState);
+            this.rotate45 = !this.isCrop && !lowerState.is(Blocks.SUNFLOWER);
             this.tintRgb = tintRgb;
             this.visualOffset = visualOffset;
             this.restPair = restPair;
@@ -138,6 +141,7 @@ public final class VoxFoliagePartingService {
 
     private static boolean hasScanAnchor;
     private static boolean hadUnloadedChunk;
+    private static long lastUnloadedRetryTick = -100L;
     private static double lastScanX;
     private static double lastScanY;
     private static double lastScanZ;
@@ -232,12 +236,16 @@ public final class VoxFoliagePartingService {
         double moveDx = px - lastScanX;
         double moveDy = py - lastScanY;
         double moveDz = pz - lastScanZ;
+        boolean unloadedRetryDue = hadUnloadedChunk && (simTick - lastUnloadedRetryTick) >= 5L;
         boolean shouldScan = !hasScanAnchor
-                || hadUnloadedChunk
+                || unloadedRetryDue
                 || (moveDx * moveDx + moveDz * moveDz) >= SCAN_STRIDE_SQ
                 || Math.abs(moveDy) >= 2.0;
 
         if (shouldScan) {
+            if (unloadedRetryDue) {
+                lastUnloadedRetryTick = simTick;
+            }
             // Demote entries outside the wide 7.2B hysteresis radius (with retiring overlap so zero vanish).
             Iterator<Map.Entry<BlockPos, Entry>> demoteIt = ENTRIES.entrySet().iterator();
             while (demoteIt.hasNext()) {
@@ -386,18 +394,20 @@ public final class VoxFoliagePartingService {
     private static void retireEntry(Entry e) {
         BakedVoxelMesh color = (e.resting || !e.activeMeshedOnce) ? e.restPair.color() : e.activeColor;
         BakedVoxelMesh shadow = (e.resting || !e.activeMeshedOnce) ? e.restPair.shadow() : e.activeShadow;
+        float midY = e.isTall ? 1.0f : 0.5f;
+        float radius = e.isTall ? 1.5f : 1.0f;
         DynamicBlockRegistry.retireSingle(color, shadow,
                 e.basePos.getX() + e.visualOffset.x,
                 e.basePos.getY() + e.visualOffset.y,
                 e.basePos.getZ() + e.visualOffset.z,
-                e.cachedPackedLight, false);
+                midY, radius, e.cachedPackedLight, false, e.rotate45);
     }
 
     private static int maxEntriesFor(ReVoxQuality quality) {
         return switch (quality) {
-            case LOW -> 64;
-            case STANDARD -> 80;
-            case HIGH -> 112;
+            case LOW -> 72;
+            case STANDARD -> 96;
+            case HIGH -> 128;
             case OFF -> 0;
         };
     }
@@ -527,22 +537,25 @@ public final class VoxFoliagePartingService {
         for (int i = 0; i < CANDIDATE_SCRATCH.size(); i++) {
             Candidate c = CANDIDATE_SCRATCH.get(i);
             if (ENTRIES.size() >= maxEntries) {
-                if (evictions >= MAX_EVICTIONS_PER_TICK) {
-                    break;
-                }
                 Entry farthest = null;
                 double farthestDistSq = -1.0;
                 for (Entry existing : ENTRIES.values()) {
-                    if (simTick - existing.createdTick < EVICT_GRACE_TICKS) {
+                    double d = distSqToPlayer(existing.basePos, player);
+                    // Entries already past PROMOTE_RADIUS can be evicted immediately to keep dense
+                    // ahead-of-player meadow/wheat rows fully promoted without grace-period stalls.
+                    boolean outsidePromote = d > PROMOTE_RADIUS_SQ;
+                    if (!outsidePromote && (evictions >= MAX_EVICTIONS_PER_TICK
+                            || simTick - existing.createdTick < EVICT_GRACE_TICKS)) {
                         continue;
                     }
-                    double d = distSqToPlayer(existing.basePos, player);
                     if (d > farthestDistSq) {
                         farthestDistSq = d;
                         farthest = existing;
                     }
                 }
-                if (farthest == null || Math.sqrt(farthestDistSq) - Math.sqrt(c.distSq()) < EVICT_MARGIN_BLOCKS) {
+                boolean farthestOutside = farthest != null && farthestDistSq > PROMOTE_RADIUS_SQ;
+                if (farthest == null || (!farthestOutside
+                        && Math.sqrt(farthestDistSq) - Math.sqrt(c.distSq()) < EVICT_MARGIN_BLOCKS)) {
                     break;
                 }
                 if (ENTRIES.remove(farthest.basePos, farthest)) {
@@ -600,11 +613,14 @@ public final class VoxFoliagePartingService {
             BlockState upperState,
             int tintRgb,
             boolean isCrop,
-            double tiltX,
-            double tiltZ,
+            double worldTiltX,
+            double worldTiltZ,
             BakedVoxelMesh colorOut,
             BakedVoxelMesh shadowOut
     ) {
+        boolean rot45 = !isCrop && !lowerState.is(Blocks.SUNFLOWER);
+        double tiltX = rot45 ? (worldTiltX - worldTiltZ) * VoxelSwayClientRuntime.INV_SQRT2 : worldTiltX;
+        double tiltZ = rot45 ? (worldTiltX + worldTiltZ) * VoxelSwayClientRuntime.INV_SQRT2 : worldTiltZ;
         int originVx = tiltX >= 0.0 ? -2 : (int) Math.floor(tiltX * 16.0) - 2;
         int originVz = tiltZ >= 0.0 ? -2 : (int) Math.floor(tiltZ * 16.0) - 2;
         SCRATCH_FIELD.reset(originVx, -2, originVz);
@@ -690,14 +706,12 @@ public final class VoxFoliagePartingService {
     public static void render(WorldPassBatch batch) {
         // Ground foliage skips Iris shadow pass to keep shader frame-time lean.
         if (batch.shadowPass || !VoxelSwayConfigState.isFoliagePartingActive()
-                || ENTRIES.isEmpty() || !batch.hasBudget()) {
+                || ENTRIES.isEmpty()) {
             return;
         }
         double maxDistSq = 12.0 * 12.0;
+        double guaranteedSq = 4.6 * 4.6;
         for (Entry e : ENTRIES.values()) {
-            if (!batch.hasBudget()) {
-                break;
-            }
             BakedVoxelMesh mesh = (e.resting || !e.activeMeshedOnce) ? e.restPair.color() : e.activeColor;
             if (mesh == null || mesh.quadCount() <= 0) {
                 continue;
@@ -705,10 +719,21 @@ public final class VoxFoliagePartingService {
             float offX = (float) (e.basePos.getX() + e.visualOffset.x - batch.camPos.x);
             float offY = (float) (e.basePos.getY() + e.visualOffset.y - batch.camPos.y);
             float offZ = (float) (e.basePos.getZ() + e.visualOffset.z - batch.camPos.z);
-            if (!batch.isVisible(offX, offY, offZ, maxDistSq)) {
+            float midY = e.isTall ? 1.0f : 0.5f;
+            float radius = e.isTall ? 1.5f : 1.0f;
+            if (!batch.isVisible(offX + 0.5f, offY + midY, offZ + 0.5f, radius, maxDistSq)) {
                 continue;
             }
-            batch.submit(mesh, e.cachedPackedLight, offX, offY, offZ);
+            double distSq = (double) offX * offX + (double) offY * offY + (double) offZ * offZ;
+            if (distSq <= guaranteedSq) {
+                batch.submitForce(mesh, e.cachedPackedLight, offX, offY, offZ, e.rotate45);
+            } else if (batch.hasServiceBudget()) {
+                if (e.rotate45) {
+                    batch.submitRotated45(mesh, e.cachedPackedLight, offX, offY, offZ);
+                } else {
+                    batch.submit(mesh, e.cachedPackedLight, offX, offY, offZ);
+                }
+            }
         }
     }
 
