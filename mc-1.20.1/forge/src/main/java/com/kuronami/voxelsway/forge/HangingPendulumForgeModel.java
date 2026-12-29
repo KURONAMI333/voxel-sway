@@ -1,7 +1,6 @@
 package com.kuronami.voxelsway.forge;
 
-import com.kuronami.voxelsway.client.config.VoxelSwayConfigState;
-import com.kuronami.voxelsway.client.pendulum.VoxPendulumService;
+import com.kuronami.voxelsway.client.plant.DynamicBlockRegistry;
 import java.util.List;
 import net.minecraft.client.renderer.RenderType;
 import net.minecraft.client.renderer.block.model.BakedQuad;
@@ -29,8 +28,7 @@ public final class HangingPendulumForgeModel extends BakedModelWrapper<BakedMode
 
     @Override
     public ModelData getModelData(BlockAndTintGetter level, BlockPos pos, BlockState state, ModelData data) {
-        if (VoxelSwayConfigState.isHangingChainsAndLanternsActive()
-                && VoxPendulumService.isDynamicBlock(pos)) {
+        if (DynamicBlockRegistry.isDynamicBlock(pos)) {
             return data.derive().with(HIDE_STATIC, Boolean.TRUE).build();
         }
         return super.getModelData(level, pos, state, data);

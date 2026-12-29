@@ -185,6 +185,10 @@ public final class PlantTextureCache {
     }
 
     public static int packPlantColor(int argb, int tintRgb, boolean detectGlowBerry) {
+        return packPlantColor(argb, tintRgb, detectGlowBerry, false);
+    }
+
+    public static int packPlantColor(int argb, int tintRgb, boolean detectGlowBerry, boolean brightenFoliage) {
         int a = (argb >>> 24) & 0xFF;
         if (a < 128) {
             return VoxelColor.EMPTY;
@@ -194,6 +198,20 @@ public final class PlantTextureCache {
         int g = (tinted >>> 8) & 0xFF;
         int b = tinted & 0xFF;
         boolean emissive = detectGlowBerry && r > 180 && g > 125 && b < 110;
+        if (brightenFoliage && !emissive) {
+            // Compensate for VoxelMeshSubmitter block-face directional shade (0.6-0.8x) so promoted
+            // ground foliage blends seamlessly with vanilla unshaded cross models.
+            r = clamp255((r * 295) >> 8);
+            g = clamp255((g * 295) >> 8);
+            b = clamp255((b * 295) >> 8);
+        }
+        // Quantize to 5-bit/channel-style 32-step palette bins so VoxelMesher greedy-merges
+        // adjacent leaf/stem pixels cleanly while preserving authentic Minecraft pixel color.
+        if (!emissive) {
+            r = Math.min(255, (r & 0xE0) + 16);
+            g = Math.min(255, (g & 0xE0) + 16);
+            b = Math.min(255, (b & 0xE0) + 16);
+        }
         return VoxelColor.pack(r, g, b, emissive);
     }
 
@@ -240,7 +258,7 @@ public final class PlantTextureCache {
 
             int row = ty * 16;
             for (int tx = 0; tx < 16; tx++) {
-                int packed = packPlantColor(tex16[row + tx], tintRgb, emissiveBerries);
+                int packed = packPlantColor(tex16[row + tx], tintRgb, emissiveBerries, !ceilingHung);
                 if (packed == VoxelColor.EMPTY) {
                     continue;
                 }
@@ -297,7 +315,7 @@ public final class PlantTextureCache {
 
             int row = ty * 16;
             for (int tx = 0; tx < 16; tx++) {
-                int packed = packPlantColor(tex16[row + tx], tintRgb, emissiveBerries);
+                int packed = packPlantColor(tex16[row + tx], tintRgb, emissiveBerries, !ceilingHung);
                 if (packed == VoxelColor.EMPTY) {
                     continue;
                 }
@@ -402,7 +420,7 @@ public final class PlantTextureCache {
 
             int row = ty * 16;
             for (int tx = 0; tx < 16; tx++) {
-                int packed = packPlantColor(tex16[row + tx], tintRgb, false);
+                int packed = packPlantColor(tex16[row + tx], tintRgb, false, true);
                 if (packed == VoxelColor.EMPTY) {
                     continue;
                 }
@@ -474,7 +492,7 @@ public final class PlantTextureCache {
 
             int row = ty * 16;
             for (int tx = 0; tx < 16; tx++) {
-                int packed = packPlantColor(tex16[row + tx], tintRgb, false);
+                int packed = packPlantColor(tex16[row + tx], tintRgb, false, true);
                 if (packed == VoxelColor.EMPTY) {
                     continue;
                 }

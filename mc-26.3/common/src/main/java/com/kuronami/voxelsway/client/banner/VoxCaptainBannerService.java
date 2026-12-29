@@ -90,6 +90,9 @@ public final class VoxCaptainBannerService {
             in.dt = step;
             in.clearPlayer();
             VoxelSwayClientRuntime.fillEnvironment(level, ex, ey, ez, timeSec, in);
+            float weatherScale = VoxelSwayClientRuntime.bannerWeatherWindScale(in.rain, in.thunder);
+            in.windX *= weatherScale;
+            in.windZ *= weatherScale;
 
             cloth.stepCape(in, 0.0, 0.0, 0.0, entity.yHeadRot, 0.0f, vxBps, vyBps, vzBps);
             QUAD_VOXELIZER.rasterize(cloth, pattern, patternW, patternH, field, false, 0.0f, false);

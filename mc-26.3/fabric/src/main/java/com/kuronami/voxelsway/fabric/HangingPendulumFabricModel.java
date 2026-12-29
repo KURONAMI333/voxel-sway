@@ -1,7 +1,6 @@
 package com.kuronami.voxelsway.fabric;
 
-import com.kuronami.voxelsway.client.config.VoxelSwayConfigState;
-import com.kuronami.voxelsway.client.pendulum.VoxPendulumService;
+import com.kuronami.voxelsway.client.plant.DynamicBlockRegistry;
 import java.util.function.Predicate;
 import net.fabricmc.fabric.api.client.model.loading.v1.wrapper.WrapperBlockStateModel;
 import net.fabricmc.fabric.api.client.renderer.v1.mesh.QuadEmitter;
@@ -27,8 +26,7 @@ public final class HangingPendulumFabricModel extends WrapperBlockStateModel {
     @Override
     public Object createGeometryKey(BlockAndTintGetter blockView, BlockPos pos, BlockState state,
                                     RandomSource random) {
-        if (VoxelSwayConfigState.isHangingChainsAndLanternsActive()
-                && VoxPendulumService.isDynamicBlock(pos)) {
+        if (DynamicBlockRegistry.isDynamicBlock(pos)) {
             return HIDDEN_GEOMETRY_KEY;
         }
         return super.createGeometryKey(blockView, pos, state, random);
@@ -37,8 +35,7 @@ public final class HangingPendulumFabricModel extends WrapperBlockStateModel {
     @Override
     public void emitQuads(QuadEmitter emitter, BlockAndTintGetter blockView, BlockPos pos,
                           BlockState state, RandomSource random, Predicate<Direction> cullTest) {
-        if (VoxelSwayConfigState.isHangingChainsAndLanternsActive()
-                && VoxPendulumService.isDynamicBlock(pos)) {
+        if (DynamicBlockRegistry.isDynamicBlock(pos)) {
             return;
         }
         super.emitQuads(emitter, blockView, pos, state, random, cullTest);

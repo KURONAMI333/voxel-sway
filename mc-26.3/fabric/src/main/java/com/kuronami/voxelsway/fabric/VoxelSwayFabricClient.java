@@ -5,7 +5,7 @@ import com.kuronami.voxelsway.VoxelSwayConstants;
 import com.kuronami.voxelsway.client.VoxelSwayClientRuntime;
 import com.kuronami.voxelsway.client.banner.VoxBannerRenderer;
 import com.kuronami.voxelsway.client.fishing.VoxFishingHookRenderer;
-import com.kuronami.voxelsway.client.pendulum.VoxPendulumService;
+import com.kuronami.voxelsway.client.plant.DynamicBlockTargets;
 import fuzs.forgeconfigapiport.fabric.api.v5.ConfigRegistry;
 import fuzs.forgeconfigapiport.fabric.api.v5.ModConfigEvents;
 import fuzs.forgeconfigapiport.fabric.api.v5.client.ConfigScreenFactoryRegistry;
@@ -20,14 +20,10 @@ import net.fabricmc.fabric.api.client.rendering.v1.level.LevelRenderEvents;
 import net.fabricmc.fabric.api.resource.v1.ResourceLoader;
 import net.fabricmc.loader.api.FabricLoader;
 import net.minecraft.client.Minecraft;
-import net.minecraft.core.Direction;
 import net.minecraft.resources.Identifier;
 import net.minecraft.server.packs.PackType;
 import net.minecraft.server.packs.resources.ResourceManagerReloadListener;
 import net.minecraft.world.entity.EntityTypes;
-import net.minecraft.world.level.block.Blocks;
-import net.minecraft.world.level.block.ChainBlock;
-import net.minecraft.world.level.block.LanternBlock;
 import net.minecraft.world.level.block.entity.BlockEntityTypes;
 import net.minecraft.world.level.block.state.BlockState;
 import net.neoforged.fml.config.ModConfig;
@@ -81,7 +77,7 @@ public final class VoxelSwayFabricClient implements ClientModInitializer {
         LevelRenderEvents.COLLECT_SUBMITS.register(ctx -> {
             Minecraft mc = Minecraft.getInstance();
             if (mc != null && mc.level != null) {
-                VoxPendulumService.render(ctx.poseStack(), ctx.submitNodeCollector(),
+                VoxelSwayClientRuntime.renderWorldPass(ctx.poseStack(), ctx.submitNodeCollector(),
                         mc.level, ctx.levelState().cameraRenderState.pos);
             }
         });
@@ -92,22 +88,6 @@ public final class VoxelSwayFabricClient implements ClientModInitializer {
     }
 
     private static Set<BlockState> collectPendulumBlockStates() {
-        Set<BlockState> targets = new HashSet<>();
-        for (BlockState state : Blocks.IRON_CHAIN.getStateDefinition().getPossibleStates()) {
-            if (state.hasProperty(ChainBlock.AXIS) && state.getValue(ChainBlock.AXIS) == Direction.Axis.Y) {
-                targets.add(state);
-            }
-        }
-        for (BlockState state : Blocks.LANTERN.getStateDefinition().getPossibleStates()) {
-            if (state.hasProperty(LanternBlock.HANGING) && state.getValue(LanternBlock.HANGING)) {
-                targets.add(state);
-            }
-        }
-        for (BlockState state : Blocks.SOUL_LANTERN.getStateDefinition().getPossibleStates()) {
-            if (state.hasProperty(LanternBlock.HANGING) && state.getValue(LanternBlock.HANGING)) {
-                targets.add(state);
-            }
-        }
-        return targets;
+        return new HashSet<>(DynamicBlockTargets.collectWrappedBlockStates());
     }
 }

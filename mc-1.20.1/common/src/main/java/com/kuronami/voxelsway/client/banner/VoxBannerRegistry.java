@@ -104,6 +104,9 @@ public final class VoxBannerRegistry {
             in.dt = step;
             VoxelSwayClientRuntime.fillEnvironment(level, pos.getX() + 0.5, pos.getY() + 1.0,
                     pos.getZ() + 0.5, timeSec, in);
+            float weatherScale = VoxelSwayClientRuntime.bannerWeatherWindScale(in.rain, in.thunder);
+            in.windX *= weatherScale;
+            in.windZ *= weatherScale;
             if (isWall) {
                 deflectWallWind(in, wallNormalX, wallNormalZ);
             }

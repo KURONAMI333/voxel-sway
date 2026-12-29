@@ -5,17 +5,13 @@ import com.kuronami.voxelsway.VoxelSwayConstants;
 import com.kuronami.voxelsway.client.VoxelSwayClientRuntime;
 import com.kuronami.voxelsway.client.banner.VoxBannerRenderer;
 import com.kuronami.voxelsway.client.fishing.VoxFishingHookRenderer;
-import com.kuronami.voxelsway.client.pendulum.VoxPendulumService;
+import com.kuronami.voxelsway.client.plant.DynamicBlockTargets;
 import java.util.Map;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.block.dispatch.BlockStateModel;
-import net.minecraft.core.Direction;
 import net.minecraft.resources.Identifier;
 import net.minecraft.server.packs.resources.ResourceManagerReloadListener;
 import net.minecraft.world.entity.EntityTypes;
-import net.minecraft.world.level.block.Blocks;
-import net.minecraft.world.level.block.ChainBlock;
-import net.minecraft.world.level.block.LanternBlock;
 import net.minecraft.world.level.block.entity.BlockEntityTypes;
 import net.minecraft.world.level.block.state.BlockState;
 import net.neoforged.api.distmarker.Dist;
@@ -70,20 +66,8 @@ public final class VoxelSwayNeoForgeMod {
 
     private static void onModifyBakingResult(ModelEvent.ModifyBakingResult event) {
         Map<BlockState, BlockStateModel> models = event.getBakingResult().blockStateModels();
-        for (BlockState state : Blocks.IRON_CHAIN.getStateDefinition().getPossibleStates()) {
-            if (state.hasProperty(ChainBlock.AXIS) && state.getValue(ChainBlock.AXIS) == Direction.Axis.Y) {
-                wrapModel(models, state);
-            }
-        }
-        for (BlockState state : Blocks.LANTERN.getStateDefinition().getPossibleStates()) {
-            if (state.hasProperty(LanternBlock.HANGING) && state.getValue(LanternBlock.HANGING)) {
-                wrapModel(models, state);
-            }
-        }
-        for (BlockState state : Blocks.SOUL_LANTERN.getStateDefinition().getPossibleStates()) {
-            if (state.hasProperty(LanternBlock.HANGING) && state.getValue(LanternBlock.HANGING)) {
-                wrapModel(models, state);
-            }
+        for (BlockState state : DynamicBlockTargets.collectWrappedBlockStates()) {
+            wrapModel(models, state);
         }
     }
 
@@ -120,7 +104,7 @@ public final class VoxelSwayNeoForgeMod {
         if (mc == null || mc.level == null) {
             return;
         }
-        VoxPendulumService.render(event.getPoseStack(), event.getSubmitNodeCollector(),
+        VoxelSwayClientRuntime.renderWorldPass(event.getPoseStack(), event.getSubmitNodeCollector(),
                 mc.level, event.getLevelRenderState().cameraRenderState.pos);
     }
 }

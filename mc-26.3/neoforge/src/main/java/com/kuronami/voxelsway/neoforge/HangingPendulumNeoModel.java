@@ -1,7 +1,6 @@
 package com.kuronami.voxelsway.neoforge;
 
-import com.kuronami.voxelsway.client.config.VoxelSwayConfigState;
-import com.kuronami.voxelsway.client.pendulum.VoxPendulumService;
+import com.kuronami.voxelsway.client.plant.DynamicBlockRegistry;
 import java.util.List;
 import net.minecraft.client.renderer.block.BlockAndTintGetter;
 import net.minecraft.client.renderer.block.dispatch.BlockStateModel;
@@ -24,8 +23,7 @@ public final class HangingPendulumNeoModel extends DelegateBlockStateModel {
     @Override
     public void collectParts(BlockAndTintGetter level, BlockPos pos, BlockState state,
                              RandomSource random, List<BlockStateModelPart> parts) {
-        if (VoxelSwayConfigState.isHangingChainsAndLanternsActive()
-                && VoxPendulumService.isDynamicBlock(pos)) {
+        if (DynamicBlockRegistry.isDynamicBlock(pos)) {
             return;
         }
         super.collectParts(level, pos, state, random, parts);

@@ -342,6 +342,7 @@ public final class VoxelSwayClientRuntime {
         DynamicBlockRegistry.renderRetiring(batch);
 
         batch.flush();
+        VoxFoliagePartingService.renderRestingCutouts(levelPoseStack, bufferSource, camPos, shadowPass);
     }
 
     public static void onResourceReload() {

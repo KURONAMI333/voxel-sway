@@ -3,15 +3,23 @@ package com.kuronami.voxelsway.client;
 import com.kuronami.revox.api.WindFieldAccess;
 import com.kuronami.revox.core.mesh.BakedVoxelMesh;
 import com.kuronami.revox.core.sim.SimInput;
+import com.kuronami.revox.impl.client.IrisCompat;
 import com.kuronami.revox.impl.client.ReVoxEngine;
 import com.kuronami.revox.impl.client.VoxelMeshSubmitter;
 import com.kuronami.voxelsway.client.banner.BannerColorCache;
 import com.kuronami.voxelsway.client.banner.VoxBannerRegistry;
 import com.kuronami.voxelsway.client.banner.VoxCaptainBannerService;
 import com.kuronami.voxelsway.client.cape.VoxCapeService;
+import com.kuronami.voxelsway.client.config.VoxelSwayConfigState;
 import com.kuronami.voxelsway.client.fishing.VoxFishingService;
 import com.kuronami.voxelsway.client.leash.VoxLeashSupport;
 import com.kuronami.voxelsway.client.pendulum.VoxPendulumService;
+import com.kuronami.voxelsway.client.plant.DynamicBlockRegistry;
+import com.kuronami.voxelsway.client.plant.PlantTextureCache;
+import com.kuronami.voxelsway.client.plant.VoxCobwebService;
+import com.kuronami.voxelsway.client.plant.VoxFoliagePartingService;
+import com.kuronami.voxelsway.client.plant.VoxHangingPlantService;
+import com.kuronami.voxelsway.client.plant.VoxUnderwaterPlantService;
 import com.mojang.blaze3d.vertex.PoseStack;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
@@ -19,8 +27,8 @@ import net.minecraft.client.renderer.SubmitNodeCollector;
 import net.minecraft.core.BlockPos;
 import net.minecraft.util.LightCoordsUtil;
 import net.minecraft.world.level.Level;
-import net.minecraft.world.level.LightLayer;
 import net.minecraft.world.phys.Vec3;
+import org.joml.Vector3fc;
 
 /**
  * Client-side simulation entrypoint. Physics runs only from {@link #onClientTick(Minecraft)};
@@ -28,12 +36,169 @@ import net.minecraft.world.phys.Vec3;
  */
 public final class VoxelSwayClientRuntime {
 
+    public static final double INV_SQRT2 = 0.7071067811865476;
     private static final float[] WIND_SCRATCH = new float[3];
+    private static final WorldPassBatch WORLD_BATCH = new WorldPassBatch();
     private static double simTimeSec;
     private static long simTick;
     private static ClientLevel lastLevel;
+    private static volatile int lastMainQuads;
+    private static volatile int lastShadowQuads;
+    private static volatile int lastBudgetDrops;
+
+    /**
+     * Reusable per-frame world render batch shared across all 5 world-space voxel services, with
+     * midpoint+radius behind-camera culling, per-service reserved quad budgets, and 45-deg Y
+     * rotation support so greedy-meshed {@code +} cross plants match vanilla {@code X} silhouettes.
+     */
+    public static final class WorldPassBatch {
+        public PoseStack poseStack;
+        public SubmitNodeCollector collector;
+        public ClientLevel level;
+        public Vec3 camPos;
+        public boolean shadowPass;
+        public boolean isNether;
+        private float lookX;
+        private float lookY;
+        private float lookZ;
+        private boolean cullBehind;
+        private int totalQuadsSubmitted;
+        private int serviceQuadsSubmitted;
+        private int serviceQuadLimit;
+        private int budgetDrops;
+
+        void begin(PoseStack poseStack, SubmitNodeCollector collector, ClientLevel level, Vec3 camPos,
+                   float lookX, float lookY, float lookZ, boolean cullBehind,
+                   boolean shadowPass, boolean isNether) {
+            this.poseStack = poseStack;
+            this.collector = collector;
+            this.level = level;
+            this.camPos = camPos;
+            this.lookX = lookX;
+            this.lookY = lookY;
+            this.lookZ = lookZ;
+            this.cullBehind = cullBehind;
+            this.shadowPass = shadowPass;
+            this.isNether = isNether;
+            this.totalQuadsSubmitted = 0;
+            this.serviceQuadsSubmitted = 0;
+            this.serviceQuadLimit = Integer.MAX_VALUE;
+            this.budgetDrops = 0;
+        }
+
+        public void beginService(int mainLimit, int shadowLimit) {
+            this.serviceQuadsSubmitted = 0;
+            this.serviceQuadLimit = shadowPass ? shadowLimit : mainLimit;
+        }
+
+        public boolean hasServiceBudget() {
+            return serviceQuadsSubmitted < serviceQuadLimit;
+        }
+
+        /**
+         * Midpoint + bounding-sphere visibility check so tall hanging columns or kelp are never
+         * culled when looking down/up past their anchor end.
+         */
+        public boolean isVisible(float centerOffX, float centerOffY, float centerOffZ,
+                                 float boundRadius, double maxDistSq) {
+            double distSq = (double) centerOffX * centerOffX
+                    + (double) centerOffY * centerOffY
+                    + (double) centerOffZ * centerOffZ;
+            double maxR = Math.sqrt(maxDistSq) + boundRadius;
+            if (distSq > maxR * maxR) {
+                return false;
+            }
+            if (cullBehind) {
+                double nearGuard = boundRadius + 2.5;
+                if (distSq > nearGuard * nearGuard) {
+                    double dot = centerOffX * lookX + centerOffY * lookY + centerOffZ * lookZ;
+                    if (dot < -0.25 * Math.sqrt(distSq) - boundRadius) {
+                        return false;
+                    }
+                }
+            }
+            return true;
+        }
+
+        public void submit(BakedVoxelMesh mesh, int packedLight, float offX, float offY, float offZ) {
+            submitInternal(mesh, packedLight, offX, offY, offZ, false, false);
+        }
+
+        public void submitRotated45(BakedVoxelMesh mesh, int packedLight, float offX, float offY, float offZ) {
+            submitInternal(mesh, packedLight, offX, offY, offZ, true, false);
+        }
+
+        public void submitForce(BakedVoxelMesh mesh, int packedLight, float offX, float offY, float offZ,
+                                boolean rotate45) {
+            submitInternal(mesh, packedLight, offX, offY, offZ, rotate45, true);
+        }
+
+        private void submitInternal(BakedVoxelMesh mesh, int packedLight,
+                                    float offX, float offY, float offZ,
+                                    boolean rotate45, boolean bypassBudget) {
+            if (mesh == null) {
+                return;
+            }
+            int qc = mesh.quadCount();
+            if (qc <= 0) {
+                return;
+            }
+            if (!bypassBudget && serviceQuadsSubmitted >= serviceQuadLimit) {
+                budgetDrops++;
+                return;
+            }
+            if (rotate45) {
+                poseStack.pushPose();
+                poseStack.translate(offX + 0.5f, offY, offZ + 0.5f);
+                poseStack.mulPose(new org.joml.Matrix4f().rotationY((float) Math.toRadians(45.0)));
+                poseStack.translate(-0.5f, 0.0f, -0.5f);
+                if (shadowPass) {
+                    VoxelMeshSubmitter.submitShadow(mesh, poseStack, collector, LightCoordsUtil.FULL_BRIGHT,
+                            0.0f, 0.0f, 0.0f);
+                } else {
+                    VoxelMeshSubmitter.submit(mesh, poseStack, collector, packedLight, false, isNether,
+                            0.0f, 0.0f, 0.0f);
+                }
+                poseStack.popPose();
+            } else {
+                if (shadowPass) {
+                    VoxelMeshSubmitter.submitShadow(mesh, poseStack, collector, LightCoordsUtil.FULL_BRIGHT,
+                            offX, offY, offZ);
+                } else {
+                    VoxelMeshSubmitter.submit(mesh, poseStack, collector, packedLight, false, isNether,
+                            offX, offY, offZ);
+                }
+            }
+            serviceQuadsSubmitted += qc;
+            totalQuadsSubmitted += qc;
+        }
+
+        void flush() {
+            if (shadowPass) {
+                lastShadowQuads = totalQuadsSubmitted;
+            } else {
+                lastMainQuads = totalQuadsSubmitted;
+                lastBudgetDrops = budgetDrops;
+            }
+            this.poseStack = null;
+            this.collector = null;
+            this.level = null;
+        }
+    }
 
     private VoxelSwayClientRuntime() {
+    }
+
+    public static int lastMainQuads() {
+        return lastMainQuads;
+    }
+
+    public static int lastShadowQuads() {
+        return lastShadowQuads;
+    }
+
+    public static int lastBudgetDrops() {
+        return lastBudgetDrops;
     }
 
     public static void onClientTick(Minecraft mc) {
@@ -54,12 +219,110 @@ public final class VoxelSwayClientRuntime {
         }
         simTimeSec += 0.05;
         simTick++;
+        DynamicBlockRegistry.tickRetiring();
         VoxBannerRegistry.tick(mc, level, simTimeSec, 0.05, simTick);
         VoxCaptainBannerService.tick(mc, level, simTimeSec, 0.05, simTick);
         VoxLeashSupport.tick(mc, level, simTimeSec, 0.05, simTick);
         VoxFishingService.tick(mc, level, simTimeSec, 0.05, simTick);
         VoxPendulumService.tick(mc, level, simTimeSec, 0.05, simTick);
         VoxCapeService.tick(mc, level, simTimeSec, 0.05, simTick);
+        VoxHangingPlantService.tick(mc, level, simTimeSec, 0.05, simTick);
+        VoxUnderwaterPlantService.tick(mc, level, simTimeSec, 0.05, simTick);
+        VoxCobwebService.tick(mc, level, simTimeSec, 0.05, simTick);
+        VoxFoliagePartingService.tick(mc, level, simTimeSec, 0.05, simTick);
+    }
+
+    /**
+     * Immediately reconciles disabled dynamic-block services when config toggles change (including
+     * while singleplayer is paused) by marking only the previously hidden sections dirty.
+     */
+    public static void onCategoryConfigChanged() {
+        Minecraft mc;
+        try {
+            mc = Minecraft.getInstance();
+        } catch (Throwable ignored) {
+            return;
+        }
+        if (mc == null) {
+            return;
+        }
+        Runnable task = () -> {
+            if (!VoxelSwayConfigState.isHangingChainsAndLanternsActive()) {
+                VoxPendulumService.onConfigDisabled(mc);
+            }
+            if (!VoxelSwayConfigState.isHangingPlantsActive()) {
+                VoxHangingPlantService.onConfigDisabled(mc);
+            }
+            if (!VoxelSwayConfigState.isUnderwaterPlantsActive()) {
+                VoxUnderwaterPlantService.onConfigDisabled(mc);
+            }
+            if (!VoxelSwayConfigState.isCobwebsActive()) {
+                VoxCobwebService.onConfigDisabled(mc);
+            }
+            if (!VoxelSwayConfigState.isFoliagePartingActive()) {
+                VoxFoliagePartingService.onConfigDisabled(mc);
+            }
+        };
+        try {
+            if (mc.isSameThread()) {
+                task.run();
+            } else {
+                mc.execute(task);
+            }
+        } catch (Throwable ignored) {
+            task.run();
+        }
+    }
+
+    public static void renderWorldPass(PoseStack levelPoseStack, SubmitNodeCollector collector,
+                                       ClientLevel level, Vec3 camPos) {
+        if (levelPoseStack == null || collector == null || level == null || camPos == null) {
+            return;
+        }
+        boolean shadowPass = IrisCompat.isRenderingShadowPass();
+        boolean isNether = level.dimension() == Level.NETHER;
+
+        float lookX = 0.0f;
+        float lookY = 0.0f;
+        float lookZ = 1.0f;
+        boolean cullBehind = false;
+        if (!shadowPass) {
+            Minecraft mc = Minecraft.getInstance();
+            if (mc != null && mc.gameRenderer != null) {
+                Vector3fc look = mc.gameRenderer.mainCamera().forwardVector();
+                lookX = look.x();
+                lookY = look.y();
+                lookZ = look.z();
+                cullBehind = true;
+            }
+        }
+
+        WorldPassBatch batch = WORLD_BATCH;
+        batch.begin(levelPoseStack, collector, level, camPos,
+                lookX, lookY, lookZ, cullBehind, shadowPass, isNether);
+
+        // Player-adjacent foliage renders first with its own dedicated reservation so distant
+        // pendulums or vines can never starve plants at the player's feet.
+        batch.beginService(20_000, 0);
+        VoxFoliagePartingService.render(batch);
+
+        batch.beginService(6_000, 0);
+        VoxCobwebService.render(batch);
+
+        batch.beginService(20_000, 10_000);
+        VoxPendulumService.render(batch);
+
+        batch.beginService(18_000, 8_000);
+        VoxHangingPlantService.render(batch);
+
+        batch.beginService(16_000, 0);
+        VoxUnderwaterPlantService.render(batch);
+
+        batch.beginService(10_000, 4_000);
+        DynamicBlockRegistry.renderRetiring(batch);
+
+        batch.flush();
+        VoxFoliagePartingService.renderRestingCutouts(levelPoseStack, collector, camPos, shadowPass);
     }
 
     public static void onResourceReload() {
@@ -67,19 +330,39 @@ public final class VoxelSwayClientRuntime {
         BannerColorCache.clear();
         VoxPendulumService.clearTextures();
         VoxCapeService.clearTextures();
+        PlantTextureCache.clear();
     }
 
     private static void clearAll() {
+        DynamicBlockRegistry.clearRetiring();
         VoxBannerRegistry.clear();
         VoxCaptainBannerService.clear();
         VoxLeashSupport.clear();
         VoxFishingService.clear();
         VoxPendulumService.clear();
         VoxCapeService.clear();
+        VoxHangingPlantService.clear();
+        VoxUnderwaterPlantService.clear();
+        VoxCobwebService.clear();
+        VoxFoliagePartingService.clear();
     }
 
     public static double simTimeSec() {
         return simTimeSec;
+    }
+
+    /**
+     * Smooth C1-continuous weather wind multiplier for standing/wall/captain banners:
+     * 0.62 in clear daylight, linearly ramping to 1.00 in rain, then smoothly rising via
+     * smoothstep to 1.15 in thunderstorms so storm billowing stays full-range with zero jumps.
+     */
+    public static float bannerWeatherWindScale(float rain, float thunder) {
+        float r = Math.max(0.0f, Math.min(1.0f, rain));
+        float t = Math.max(0.0f, Math.min(1.0f, thunder));
+        float base = 0.62f + 0.38f * r;
+        float u = Math.max(0.0f, Math.min(1.0f, t / 0.6f));
+        float smooth = u * u * (3.0f - 2.0f * u);
+        return base + (1.15f - base) * smooth;
     }
 
     public static void fillEnvironment(ClientLevel level, double x, double y, double z, double timeSec,
@@ -129,7 +412,7 @@ public final class VoxelSwayClientRuntime {
 
     private static float skyLight01(ClientLevel level, BlockPos pos) {
         try {
-            int sky = level.getBrightness(LightLayer.SKY, pos);
+            int sky = level.getBrightness(net.minecraft.world.level.LightLayer.SKY, pos);
             return Math.max(0.0f, Math.min(1.0f, sky / 15.0f));
         } catch (Throwable ignored) {
             return 1.0f;

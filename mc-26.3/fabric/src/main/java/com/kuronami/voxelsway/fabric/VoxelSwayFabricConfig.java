@@ -16,6 +16,10 @@ public final class VoxelSwayFabricConfig {
     public static final ModConfigSpec.BooleanValue THIRD_PERSON_FISHING_LINE;
     public static final ModConfigSpec.BooleanValue HANGING_CHAINS_AND_LANTERNS;
     public static final ModConfigSpec.EnumValue<ToggleMode> PLAYER_CAPES;
+    public static final ModConfigSpec.EnumValue<ToggleMode> HANGING_PLANTS;
+    public static final ModConfigSpec.EnumValue<ToggleMode> UNDERWATER_PLANTS;
+    public static final ModConfigSpec.EnumValue<ToggleMode> COBWEBS;
+    public static final ModConfigSpec.EnumValue<ToggleMode> FOLIAGE_PARTING;
 
     static {
         ModConfigSpec.Builder builder = new ModConfigSpec.Builder();
@@ -50,6 +54,27 @@ public final class VoxelSwayFabricConfig {
                 .translation("voxel_sway.configuration.playerCapes")
                 .defineEnum("playerCapes", ToggleMode.AUTO);
 
+
+        HANGING_PLANTS = builder
+                .comment("Re-voxelize hanging plants such as vines, cave vines, weeping/twisting vines, and hanging roots (AUTO yields to Physics Mod).")
+                .translation("voxel_sway.configuration.hangingPlants")
+                .defineEnum("hangingPlants", ToggleMode.AUTO);
+
+        UNDERWATER_PLANTS = builder
+                .comment("Re-voxelize underwater plants such as kelp and seagrass with current sway (AUTO yields to Physics Mod).")
+                .translation("voxel_sway.configuration.underwaterPlants")
+                .defineEnum("underwaterPlants", ToggleMode.AUTO);
+
+        COBWEBS = builder
+                .comment("Re-voxelize cobwebs with subtle wind tremor and entity-contact sag (AUTO yields to Physics Mod).")
+                .translation("voxel_sway.configuration.cobwebs")
+                .defineEnum("cobwebs", ToggleMode.AUTO);
+
+        FOLIAGE_PARTING = builder
+                .comment("Part nearby grass, flowers, and crops around moving entities (AUTO yields to Physics Mod).")
+                .translation("voxel_sway.configuration.foliageParting")
+                .defineEnum("foliageParting", ToggleMode.AUTO);
+
         SPEC = builder.build();
     }
 
@@ -66,5 +91,9 @@ public final class VoxelSwayFabricConfig {
         VoxelSwayConfigState.setThirdPersonFishingLine(THIRD_PERSON_FISHING_LINE.get());
         VoxelSwayConfigState.setHangingChainsAndLanterns(HANGING_CHAINS_AND_LANTERNS.get());
         VoxelSwayConfigState.setPlayerCapes(PLAYER_CAPES.get());
+        VoxelSwayConfigState.setHangingPlants(HANGING_PLANTS.get());
+        VoxelSwayConfigState.setUnderwaterPlants(UNDERWATER_PLANTS.get());
+        VoxelSwayConfigState.setCobwebs(COBWEBS.get());
+        VoxelSwayConfigState.setFoliageParting(FOLIAGE_PARTING.get());
     }
 }
