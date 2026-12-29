@@ -204,9 +204,9 @@ public final class PlantTextureCache {
             b = clamp255((b * 295) >> 8);
         }
         if (!emissive) {
-            r = Math.min(255, (r & 0xE0) + 16);
-            g = Math.min(255, (g & 0xE0) + 16);
-            b = Math.min(255, (b & 0xE0) + 16);
+            r = r >= 240 ? 255 : Math.min(255, (r & 0xE0) + 16);
+            g = g >= 240 ? 255 : Math.min(255, (g & 0xE0) + 16);
+            b = b >= 240 ? 255 : Math.min(255, (b & 0xE0) + 16);
         }
         return VoxelColor.pack(r, g, b, emissive);
     }

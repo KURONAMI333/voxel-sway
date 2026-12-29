@@ -212,9 +212,9 @@ public final class PlantTextureCache {
         // Quantize to 5-bit/channel-style 32-step palette bins so VoxelMesher greedy-merges
         // adjacent leaf/stem pixels cleanly while preserving authentic Minecraft pixel color.
         if (!emissive) {
-            r = Math.min(255, (r & 0xE0) + 16);
-            g = Math.min(255, (g & 0xE0) + 16);
-            b = Math.min(255, (b & 0xE0) + 16);
+            r = r >= 240 ? 255 : Math.min(255, (r & 0xE0) + 16);
+            g = g >= 240 ? 255 : Math.min(255, (g & 0xE0) + 16);
+            b = b >= 240 ? 255 : Math.min(255, (b & 0xE0) + 16);
         }
         return VoxelColor.pack(r, g, b, emissive);
     }

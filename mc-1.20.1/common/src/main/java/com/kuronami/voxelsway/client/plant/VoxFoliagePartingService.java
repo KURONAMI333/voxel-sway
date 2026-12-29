@@ -75,9 +75,9 @@ public final class VoxFoliagePartingService {
     private static final int MAX_EVICTIONS_PER_TICK = 4;
     private static final int ENTITY_POOL_CAP = 32;
     private static final int MAX_RETIRING_CUTOUTS = 256;
-    // Vanilla cross.json spans [0.8..15.2]/16 rotated 45 deg around 0.5 => 0.5 +- 0.45*sqrt(2)/2
-    private static final float CROSS_MIN = 0.18180195f;
-    private static final float CROSS_MAX = 0.81819805f;
+    // Vanilla cross.json spans [0.8..15.2]/16 with rescale:true (x sqrt(2) after 45 deg rot) => [0.05..0.95].
+    private static final float CROSS_MIN = 0.05f;
+    private static final float CROSS_MAX = 0.95f;
     private static final float CROP_Y0 = -1.0f / 16.0f;
     private static final float CROP_Y1 = 15.0f / 16.0f;
 
