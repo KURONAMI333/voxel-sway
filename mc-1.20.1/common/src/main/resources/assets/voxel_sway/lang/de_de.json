@@ -1,0 +1,22 @@
+{
+  "voxel_sway.configuration.title": "Voxel Sway-Einstellungen",
+  "voxel_sway.configuration.section.voxel_sway.client.toml": "Voxel Sway",
+  "voxel_sway.configuration.section.voxel.sway.client.toml": "Voxel Sway",
+  "voxel_sway.configuration.section.voxel_sway.client.toml.title": "Voxel Sway-Funktionen",
+  "voxel_sway.configuration.section.voxel.sway.client.toml.title": "Voxel Sway-Funktionen",
+  "voxel_sway.configuration.banners": "Vanilla-Banner",
+  "voxel_sway.configuration.banners.tooltip": "Voxelisiert stehende und Wand-Banner neu mit Wind und Kreatur-Schub (AUTO tritt vor Physics Mod / Banner Physics zurück).",
+  "voxel_sway.configuration.captainHeadBanners": "Plünderer-Hauptmann-Kopfbanner",
+  "voxel_sway.configuration.captainHeadBanners.tooltip": "Voxelisiert Banner auf den Köpfen von Überfall-Anführern und Kreaturen neu, sodass sie beim Bewegen flattern.",
+  "voxel_sway.configuration.leashes": "Leinen",
+  "voxel_sway.configuration.leashes.tooltip": "Voxelisiert Kreatur-Leinen in 1/16-weltgerichtete geflochtene Seile mit Durchhang und Windwiegen (AUTO tritt vor Physics Mod zurück).",
+  "voxel_sway.configuration.thirdPersonFishingLine": "Drittpersonen-Angelschnur",
+  "voxel_sway.configuration.thirdPersonFishingLine.tooltip": "Voxelisiert Angelschnüre in der Drittpersonen-Ansicht und bei anderen Spielern neu (Ego-Perspektive bleibt Vanilla).",
+  "voxel_sway.configuration.hangingChainsAndLanterns": "Hängende Ketten & Laternen",
+  "voxel_sway.configuration.hangingChainsAndLanterns.tooltip": "Lässt frei hängende vertikale Ketten und Laternen im Wind und bei Spielerberührung schwingen. Bodenlaternen und feste Säulen bleiben Vanilla.",
+  "voxel_sway.configuration.playerCapes": "Spieler-Umhänge",
+  "voxel_sway.configuration.playerCapes.tooltip": "Voxelisiert Spieler-Umhänge in 1/16-Weltvoxeln neu (AUTO tritt vor WaveyCapes / Physics Mod / Cloth Cloaks zurück).",
+  "voxel_sway.toggle.auto": "Automatisch",
+  "voxel_sway.toggle.force_on": "Erzwungen Ein",
+  "voxel_sway.toggle.off": "Aus"
+}

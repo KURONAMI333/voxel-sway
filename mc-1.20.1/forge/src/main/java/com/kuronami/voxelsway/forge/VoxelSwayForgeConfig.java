@@ -1,0 +1,70 @@
+package com.kuronami.voxelsway.forge;
+
+import com.kuronami.voxelsway.client.config.ToggleMode;
+import com.kuronami.voxelsway.client.config.VoxelSwayConfigState;
+import net.minecraftforge.common.ForgeConfigSpec;
+
+/**
+ * Forge client configuration specification for Voxel Sway (MC 1.20.1).
+ */
+public final class VoxelSwayForgeConfig {
+
+    public static final ForgeConfigSpec SPEC;
+    public static final ForgeConfigSpec.EnumValue<ToggleMode> BANNERS;
+    public static final ForgeConfigSpec.BooleanValue CAPTAIN_HEAD_BANNERS;
+    public static final ForgeConfigSpec.EnumValue<ToggleMode> LEASHES;
+    public static final ForgeConfigSpec.BooleanValue THIRD_PERSON_FISHING_LINE;
+    public static final ForgeConfigSpec.BooleanValue HANGING_CHAINS_AND_LANTERNS;
+    public static final ForgeConfigSpec.EnumValue<ToggleMode> PLAYER_CAPES;
+
+    static {
+        ForgeConfigSpec.Builder builder = new ForgeConfigSpec.Builder();
+
+        BANNERS = builder
+                .comment("Re-voxelize standing and wall banners (AUTO yields to Physics Mod / Banner Physics).")
+                .translation("voxel_sway.configuration.banners")
+                .defineEnum("banners", ToggleMode.AUTO);
+
+        CAPTAIN_HEAD_BANNERS = builder
+                .comment("Re-voxelize banners worn on raid captains' and mobs' heads.")
+                .translation("voxel_sway.configuration.captainHeadBanners")
+                .define("captainHeadBanners", true);
+
+        LEASHES = builder
+                .comment("Re-voxelize entity leashes (AUTO yields to Physics Mod).")
+                .translation("voxel_sway.configuration.leashes")
+                .defineEnum("leashes", ToggleMode.AUTO);
+
+        THIRD_PERSON_FISHING_LINE = builder
+                .comment("Re-voxelize fishing lines in third-person view and for other players.")
+                .translation("voxel_sway.configuration.thirdPersonFishingLine")
+                .define("thirdPersonFishingLine", true);
+
+        HANGING_CHAINS_AND_LANTERNS = builder
+                .comment("Swing free-hanging vertical chains and hanging lanterns in the wind.")
+                .translation("voxel_sway.configuration.hangingChainsAndLanterns")
+                .define("hangingChainsAndLanterns", true);
+
+        PLAYER_CAPES = builder
+                .comment("Re-voxelize player capes (AUTO yields to WaveyCapes / Physics Mod / Cloth Cloaks).")
+                .translation("voxel_sway.configuration.playerCapes")
+                .defineEnum("playerCapes", ToggleMode.AUTO);
+
+        SPEC = builder.build();
+    }
+
+    private VoxelSwayForgeConfig() {
+    }
+
+    public static void syncToState() {
+        if (!SPEC.isLoaded()) {
+            return;
+        }
+        VoxelSwayConfigState.setBanners(BANNERS.get());
+        VoxelSwayConfigState.setCaptainHeadBanners(CAPTAIN_HEAD_BANNERS.get());
+        VoxelSwayConfigState.setLeashes(LEASHES.get());
+        VoxelSwayConfigState.setThirdPersonFishingLine(THIRD_PERSON_FISHING_LINE.get());
+        VoxelSwayConfigState.setHangingChainsAndLanterns(HANGING_CHAINS_AND_LANTERNS.get());
+        VoxelSwayConfigState.setPlayerCapes(PLAYER_CAPES.get());
+    }
+}

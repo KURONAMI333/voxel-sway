@@ -1,0 +1,260 @@
+package com.kuronami.voxelsway.client.banner;
+
+import com.kuronami.revox.api.ReVoxQuality;
+import com.kuronami.revox.core.budget.BudgetManager;
+import com.kuronami.revox.core.budget.BudgetManager.LodTier;
+import com.kuronami.revox.core.grid.VoxelField;
+import com.kuronami.revox.core.mesh.BakedVoxelMesh;
+import com.kuronami.revox.core.mesh.VoxelMesher;
+import com.kuronami.revox.core.raster.QuadVoxelizer;
+import com.kuronami.revox.core.sim.ClothSolver;
+import com.kuronami.revox.core.sim.SimInput;
+import com.kuronami.revox.impl.client.ReVoxEngine;
+import com.kuronami.voxelsway.client.VoxelSwayClientRuntime;
+import com.kuronami.voxelsway.client.config.VoxelSwayConfigState;
+import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.Iterator;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ConcurrentLinkedQueue;
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.multiplayer.ClientLevel;
+import net.minecraft.core.BlockPos;
+import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.item.DyeColor;
+import net.minecraft.world.level.block.BannerBlock;
+import net.minecraft.world.level.block.WallBannerBlock;
+import net.minecraft.world.level.block.entity.BannerBlockEntity;
+import net.minecraft.world.level.block.entity.BannerPatternLayers;
+import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.block.state.properties.RotationSegment;
+
+/**
+ * Registry of banner block entities: each seen standing/wall banner gets a voxelized cloth
+ * simulation produced from the vanilla banner pattern textures.
+ */
+public final class VoxBannerRegistry {
+
+    public static final class Entry {
+        final BlockPos pos;
+        final ClothSolver cloth = ClothSolver.forBanner();
+        final VoxelField field = new VoxelField();
+        final BakedVoxelMesh colorMesh = new BakedVoxelMesh();
+        final BakedVoxelMesh shadowMesh = new BakedVoxelMesh();
+        final SimInput in = new SimInput();
+        final int instanceHash;
+        float rotDeg;
+        boolean isWall;
+        boolean simulatedOnce;
+        int[] pattern = new int[0];
+        int patternW;
+        int patternH;
+
+        Entry(BlockPos pos) {
+            this.pos = pos;
+            this.instanceHash = mixHash(pos);
+        }
+
+        void syncFrom(BannerBlockEntity banner, BlockState state) {
+            boolean standing = state.getBlock() instanceof BannerBlock;
+            if (standing) {
+                this.isWall = false;
+                this.rotDeg = -RotationSegment.convertToDegrees(state.getValue(BannerBlock.ROTATION));
+            } else {
+                this.isWall = true;
+                this.rotDeg = -state.getValue(WallBannerBlock.FACING).toYRot();
+            }
+            DyeColor base = banner.getBaseColor();
+            BannerPatternLayers patterns = banner.getPatterns();
+            BannerColorCache.Entry ce = BannerColorCache.getOrBuild(base, patterns);
+            int mode = 0;
+            this.pattern = ce.forMode(mode);
+            this.patternW = ce.widthForMode(mode);
+            this.patternH = ce.heightForMode(mode);
+        }
+
+        void simulate(ClientLevel level, double timeSec, double dt, LodTier tier) {
+            if (pattern == null || pattern.length == 0 || patternW <= 0 || patternH <= 0) {
+                return;
+            }
+            float step = (float) (tier == LodTier.HIGH_DETAIL ? dt * 2.0 : dt * 4.0);
+            if (step > 0.1f) {
+                step = 0.1f;
+            }
+            SimInput in = this.in;
+            in.blockX = pos.getX();
+            in.blockY = pos.getY();
+            in.blockZ = pos.getZ();
+            in.rotDeg = rotDeg;
+            in.isWall = isWall;
+            in.timeSec = timeSec;
+            in.dt = step;
+            VoxelSwayClientRuntime.fillEnvironment(level, pos.getX() + 0.5, pos.getY() + 1.0,
+                    pos.getZ() + 0.5, timeSec, in);
+            if (ReVoxEngine.playerPush()) {
+                Player nearest = level.getNearestPlayer(pos.getX() + 0.5, pos.getY() + 1.0, pos.getZ() + 0.5,
+                        4.0, false);
+                if (nearest != null) {
+                    in.setPlayer(nearest.getX() - pos.getX(),
+                            nearest.getY() + 0.9 - pos.getY(),
+                            nearest.getZ() - pos.getZ(),
+                            true);
+                } else {
+                    in.clearPlayer();
+                }
+            } else {
+                in.clearPlayer();
+            }
+            cloth.step(in);
+            QUAD_VOXELIZER.rasterize(cloth, pattern, patternW, patternH, field, isWall, rotDeg, true);
+            VOXEL_MESHER.meshWithShadow(field, colorMesh, shadowMesh);
+            simulatedOnce = true;
+        }
+    }
+
+    private static final Map<BlockPos, Entry> BANNERS = new ConcurrentHashMap<>();
+    private static final ConcurrentLinkedQueue<BlockPos> PENDING = new ConcurrentLinkedQueue<>();
+    private static final QuadVoxelizer QUAD_VOXELIZER = new QuadVoxelizer();
+    private static final VoxelMesher VOXEL_MESHER = new VoxelMesher();
+
+    private VoxBannerRegistry() {
+    }
+
+    public static void registerSeenBanner(BlockPos pos) {
+        if (pos != null) {
+            PENDING.add(pos.immutable());
+        }
+    }
+
+    public static BakedVoxelMesh getReadyBannerMesh(BlockPos pos) {
+        if (pos == null) {
+            return null;
+        }
+        Entry e = BANNERS.get(pos);
+        return (e != null && e.simulatedOnce) ? e.colorMesh : null;
+    }
+
+    public static BakedVoxelMesh getReadyBannerShadowMesh(BlockPos pos) {
+        if (pos == null) {
+            return null;
+        }
+        Entry e = BANNERS.get(pos);
+        return (e != null && e.simulatedOnce) ? e.shadowMesh : null;
+    }
+
+    public static void tick(Minecraft mc, ClientLevel level, double timeSec, double dt, long simTick) {
+        ReVoxQuality quality = ReVoxEngine.qualityPreset();
+        int maxBanners = quality.maxBanners();
+        if (!VoxelSwayConfigState.isBannersActive() || maxBanners <= 0) {
+            BANNERS.clear();
+            PENDING.clear();
+            return;
+        }
+
+        Set<BlockPos> drainedPending = new HashSet<>();
+        BlockPos pending;
+        while ((pending = PENDING.poll()) != null) {
+            drainedPending.add(pending);
+        }
+
+        Iterator<Map.Entry<BlockPos, Entry>> it = BANNERS.entrySet().iterator();
+        while (it.hasNext()) {
+            Map.Entry<BlockPos, Entry> mapEntry = it.next();
+            BlockPos pos = mapEntry.getKey();
+            if (!isValidBanner(level, pos)) {
+                it.remove();
+                continue;
+            }
+            double distSq = squaredDistance(mc, pos);
+            LodTier tier = BudgetManager.classifyLod(distSq, quality, true);
+            if (tier == LodTier.VANILLA_FALLBACK) {
+                it.remove();
+            }
+        }
+
+        if (BANNERS.size() > maxBanners) {
+            List<BlockPos> sorted = new ArrayList<>(BANNERS.keySet());
+            sorted.sort((a, b) -> Double.compare(squaredDistance(mc, a), squaredDistance(mc, b)));
+            for (int i = maxBanners; i < sorted.size(); i++) {
+                BANNERS.remove(sorted.get(i));
+            }
+        }
+
+        for (BlockPos candidate : drainedPending) {
+            if (BANNERS.containsKey(candidate) || !isValidBanner(level, candidate)) {
+                continue;
+            }
+            double distSq = squaredDistance(mc, candidate);
+            if (BudgetManager.classifyLod(distSq, quality, true) == LodTier.VANILLA_FALLBACK) {
+                continue;
+            }
+            if (BANNERS.size() >= maxBanners) {
+                BlockPos farthest = null;
+                double farthestDistSq = -1.0;
+                for (BlockPos existing : BANNERS.keySet()) {
+                    double d = squaredDistance(mc, existing);
+                    if (d > farthestDistSq) {
+                        farthestDistSq = d;
+                        farthest = existing;
+                    }
+                }
+                if (farthest == null || farthestDistSq <= distSq) {
+                    continue;
+                }
+                BANNERS.remove(farthest);
+            }
+            BANNERS.put(candidate, new Entry(candidate));
+        }
+
+        for (Map.Entry<BlockPos, Entry> mapEntry : BANNERS.entrySet()) {
+            BlockPos pos = mapEntry.getKey();
+            Entry e = mapEntry.getValue();
+            if (!(level.getBlockEntity(pos) instanceof BannerBlockEntity banner)) {
+                continue;
+            }
+            double distSq = squaredDistance(mc, pos);
+            LodTier tier = BudgetManager.classifyLod(distSq, quality, true);
+            if (e.simulatedOnce && !BudgetManager.shouldSimulateThisTick(simTick, e.instanceHash, tier)) {
+                continue;
+            }
+            e.syncFrom(banner, banner.getBlockState());
+            e.simulate(level, timeSec, dt, tier);
+        }
+    }
+
+    private static boolean isValidBanner(ClientLevel level, BlockPos pos) {
+        if (!level.isLoaded(pos) || !(level.getBlockEntity(pos) instanceof BannerBlockEntity banner)) {
+            return false;
+        }
+        BlockState state = banner.getBlockState();
+        return (state.getBlock() instanceof BannerBlock) || state.hasProperty(WallBannerBlock.FACING);
+    }
+
+    private static int mixHash(BlockPos pos) {
+        long h = pos.asLong();
+        h ^= (h >>> 33);
+        h *= 0xff51afd7ed558ccdL;
+        h ^= (h >>> 33);
+        h *= 0xc4ceb9fe1a85ec53L;
+        h ^= (h >>> 33);
+        return (int) (h ^ (h >>> 32));
+    }
+
+    public static void clear() {
+        BANNERS.clear();
+        PENDING.clear();
+    }
+
+    private static double squaredDistance(Minecraft mc, BlockPos pos) {
+        if (mc == null || mc.player == null) {
+            return 0.0;
+        }
+        double dx = pos.getX() + 0.5 - mc.player.getX();
+        double dy = pos.getY() + 0.5 - mc.player.getY();
+        double dz = pos.getZ() + 0.5 - mc.player.getZ();
+        return dx * dx + dy * dy + dz * dz;
+    }
+}

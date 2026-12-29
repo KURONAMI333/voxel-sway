@@ -1,0 +1,22 @@
+{
+  "voxel_sway.configuration.title": "Voxel Sway 设置",
+  "voxel_sway.configuration.section.voxel_sway.client.toml": "Voxel Sway",
+  "voxel_sway.configuration.section.voxel.sway.client.toml": "Voxel Sway",
+  "voxel_sway.configuration.section.voxel_sway.client.toml.title": "Voxel Sway 功能设置",
+  "voxel_sway.configuration.section.voxel.sway.client.toml.title": "Voxel Sway 功能设置",
+  "voxel_sway.configuration.banners": "原版旗帜",
+  "voxel_sway.configuration.banners.tooltip": "将立式与墙挂旗帜重新体素化，随风和实体推动摇曳（自动模式会礼让 Physics Mod / Banner Physics）。",
+  "voxel_sway.configuration.captainHeadBanners": "袭击队长头戴旗帜",
+  "voxel_sway.configuration.captainHeadBanners.tooltip": "将袭击队长及生物头顶佩戴的旗帜重新体素化，使其在移动时随风飘扬。",
+  "voxel_sway.configuration.leashes": "拴绳",
+  "voxel_sway.configuration.leashes.tooltip": "将实体拴绳重新体素化为 1/16 世界对齐的编织绳索，呈现自然垂弧与风中摇摆（自动模式会礼让 Physics Mod）。",
+  "voxel_sway.configuration.thirdPersonFishingLine": "第三人称钓鱼线",
+  "voxel_sway.configuration.thirdPersonFishingLine.tooltip": "将第三人称视角及其他玩家的钓鱼线重新体素化（第一人称视角保持原版显示）。",
+  "voxel_sway.configuration.hangingChainsAndLanterns": "悬挂锁链与灯笼",
+  "voxel_sway.configuration.hangingChainsAndLanterns.tooltip": "使自由悬挂的垂直锁链和悬挂灯笼随风及玩家触碰摆动。地面灯笼与两端固定的链柱保持原版样式。",
+  "voxel_sway.configuration.playerCapes": "玩家披风",
+  "voxel_sway.configuration.playerCapes.tooltip": "以 1/16 世界体素重新体素化玩家披风（自动模式会礼让 WaveyCapes / Physics Mod / Cloth Cloaks）。",
+  "voxel_sway.toggle.auto": "自动",
+  "voxel_sway.toggle.force_on": "强制开启",
+  "voxel_sway.toggle.off": "关闭"
+}

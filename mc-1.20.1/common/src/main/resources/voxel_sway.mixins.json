@@ -1,0 +1,15 @@
+{
+    "required": true,
+    "minVersion": "0.8",
+    "package": "com.kuronami.voxelsway.client.mixin",
+    "refmap": "voxel_sway.refmap.json",
+    "compatibilityLevel": "JAVA_17",
+    "client": [
+        "CustomHeadLayerMixin",
+        "MobRendererMixin",
+        "CapeLayerMixin"
+    ],
+    "injectors": {
+        "defaultRequire": 1
+    }
+}

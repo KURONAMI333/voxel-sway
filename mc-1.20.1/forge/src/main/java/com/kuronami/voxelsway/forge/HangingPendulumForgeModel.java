@@ -1,0 +1,47 @@
+package com.kuronami.voxelsway.forge;
+
+import com.kuronami.voxelsway.client.config.VoxelSwayConfigState;
+import com.kuronami.voxelsway.client.pendulum.VoxPendulumService;
+import java.util.List;
+import net.minecraft.client.renderer.RenderType;
+import net.minecraft.client.renderer.block.model.BakedQuad;
+import net.minecraft.client.resources.model.BakedModel;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
+import net.minecraft.util.RandomSource;
+import net.minecraft.world.level.BlockAndTintGetter;
+import net.minecraft.world.level.block.state.BlockState;
+import net.minecraftforge.client.model.BakedModelWrapper;
+import net.minecraftforge.client.model.data.ModelData;
+import net.minecraftforge.client.model.data.ModelProperty;
+
+/**
+ * Wraps baked chain and hanging lantern models to hide their static block geometry when the
+ * block belongs to a free-hanging pendulum driven by {@code VoxPendulumService}.
+ */
+public final class HangingPendulumForgeModel extends BakedModelWrapper<BakedModel> {
+
+    public static final ModelProperty<Boolean> HIDE_STATIC = new ModelProperty<>();
+
+    public HangingPendulumForgeModel(BakedModel originalModel) {
+        super(originalModel);
+    }
+
+    @Override
+    public ModelData getModelData(BlockAndTintGetter level, BlockPos pos, BlockState state, ModelData data) {
+        if (VoxelSwayConfigState.isHangingChainsAndLanternsActive()
+                && VoxPendulumService.isDynamicBlock(pos)) {
+            return data.derive().with(HIDE_STATIC, Boolean.TRUE).build();
+        }
+        return super.getModelData(level, pos, state, data);
+    }
+
+    @Override
+    public List<BakedQuad> getQuads(BlockState state, Direction side,
+                                    RandomSource rand, ModelData extraData, RenderType renderType) {
+        if (extraData != null && Boolean.TRUE.equals(extraData.get(HIDE_STATIC))) {
+            return List.of();
+        }
+        return super.getQuads(state, side, rand, extraData, renderType);
+    }
+}

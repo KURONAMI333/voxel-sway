@@ -1,0 +1,42 @@
+plugins {
+    id 'multiloader-loader'
+    id 'net.neoforged.moddev'
+    id 'idea'
+}
+
+base {
+    archivesName = mod_id
+}
+
+neoForge {
+    version = neoforge_version
+
+    runs {
+        client {
+            client()
+        }
+        server {
+            server()
+            programArgument '--nogui'
+        }
+    }
+
+    mods {
+        "${mod_id}" {
+            sourceSet(sourceSets.main)
+        }
+    }
+}
+
+dependencies {
+    implementation files(rootProject.file("../../mod-208-revox/mc-26.3/neoforge/build/libs/revox-${revox_version}+neoforge-${minecraft_version}.jar"))
+    compileOnly 'org.spongepowered:mixin:0.8.5'
+}
+
+tasks.named('jar', Jar) {
+    archiveFileName.set("${mod_id}-${mod_version}+neoforge-${minecraft_version}.jar")
+}
+
+tasks.withType(JavaCompile).configureEach {
+    options.encoding = 'UTF-8'
+}

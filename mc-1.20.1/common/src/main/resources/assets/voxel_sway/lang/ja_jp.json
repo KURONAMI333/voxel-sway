@@ -1,0 +1,22 @@
+{
+  "voxel_sway.configuration.title": "Voxel Sway 設定",
+  "voxel_sway.configuration.section.voxel_sway.client.toml": "Voxel Sway",
+  "voxel_sway.configuration.section.voxel.sway.client.toml": "Voxel Sway",
+  "voxel_sway.configuration.section.voxel_sway.client.toml.title": "Voxel Sway 機能設定",
+  "voxel_sway.configuration.section.voxel.sway.client.toml.title": "Voxel Sway 機能設定",
+  "voxel_sway.configuration.banners": "バニラの旗",
+  "voxel_sway.configuration.banners.tooltip": "立て旗と壁掛け旗を 1/16 ボクセル化し、風やエンティティの押し出しで揺らします（自動は Physics Mod / Banner Physics に譲ります）。",
+  "voxel_sway.configuration.captainHeadBanners": "襲撃隊の大将の頭旗",
+  "voxel_sway.configuration.captainHeadBanners.tooltip": "襲撃隊の大将やモブの頭上の旗をボクセル化し、移動に合わせてはためかせます。",
+  "voxel_sway.configuration.leashes": "リード",
+  "voxel_sway.configuration.leashes.tooltip": "エンティティのリードを 1/16 ワールド整列の編み縄ボクセルにし、たるみと風揺れを加えます（自動は Physics Mod に譲ります）。",
+  "voxel_sway.configuration.thirdPersonFishingLine": "三人称の釣り糸",
+  "voxel_sway.configuration.thirdPersonFishingLine.tooltip": "三人称視点および他プレイヤーの釣り糸をボクセル化します（一人称視点はバニラ表示のまま）。",
+  "voxel_sway.configuration.hangingChainsAndLanterns": "吊り下げ鎖・ランタン",
+  "voxel_sway.configuration.hangingChainsAndLanterns.tooltip": "自由端のある縦吊りの鎖と吊り下げランタンが風やプレイヤーの接触で揺れます。床置きランタンや両端固定の鎖柱はバニラ表示のままです。",
+  "voxel_sway.configuration.playerCapes": "プレイヤーマント",
+  "voxel_sway.configuration.playerCapes.tooltip": "プレイヤーのマントを 1/16 ワールドボクセル化します（自動は WaveyCapes / Physics Mod / Cloth Cloaks に譲ります）。",
+  "voxel_sway.toggle.auto": "自動",
+  "voxel_sway.toggle.force_on": "強制オン",
+  "voxel_sway.toggle.off": "オフ"
+}
