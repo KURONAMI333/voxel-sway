@@ -123,8 +123,66 @@ public final class VoxBannerRegistry {
             }
             cloth.step(in);
             QUAD_VOXELIZER.rasterize(cloth, pattern, patternW, patternH, field, isWall, rotDeg, true);
+            sealPinholes(field, isWall);
             VOXEL_MESHER.meshWithShadow(field, colorMesh, shadowMesh);
             simulatedOnce = true;
+        }
+
+        private static final int[] SEAL_SCRATCH = new int[128 * 4];
+
+        private static void sealPinholes(VoxelField field, boolean isWall) {
+            if (field.isEmpty()) {
+                return;
+            }
+            int minX = field.activeMinX;
+            int maxX = field.activeMaxX;
+            int minY = field.activeMinY + 1;
+            int maxY = field.activeMaxY - 1;
+            int minZ = field.activeMinZ;
+            int maxZ = field.activeMaxZ;
+            if (minY > maxY) {
+                return;
+            }
+            int count = 0;
+            for (int y = minY; y <= maxY; y++) {
+                int wy = field.originVy + y;
+                for (int z = minZ; z <= maxZ; z++) {
+                    int wz = field.originVz + z;
+                    for (int x = minX; x <= maxX; x++) {
+                        if (field.get(x, y, z) != 0) {
+                            continue;
+                        }
+                        int up = field.get(x, y + 1, z);
+                        if (up == 0 || field.get(x, y - 1, z) == 0) {
+                            continue;
+                        }
+                        if (field.get(x - 1, y, z) == 0 && field.get(x + 1, y, z) == 0
+                                && field.get(x, y, z - 1) == 0 && field.get(x, y, z + 1) == 0) {
+                            continue;
+                        }
+                        if (!isWall && wy >= 0 && wy < 28) {
+                            int wx = field.originVx + x;
+                            double ddx = (wx + 0.5) * (1.0 / 16.0) - 0.5;
+                            double ddz = (wz + 0.5) * (1.0 / 16.0) - 0.5;
+                            if (ddx * ddx + ddz * ddz < 0.08 * 0.08) {
+                                continue;
+                            }
+                        }
+                        if (count < 128) {
+                            int base = count * 4;
+                            SEAL_SCRATCH[base] = x;
+                            SEAL_SCRATCH[base + 1] = y;
+                            SEAL_SCRATCH[base + 2] = z;
+                            SEAL_SCRATCH[base + 3] = up;
+                            count++;
+                        }
+                    }
+                }
+            }
+            for (int i = 0; i < count; i++) {
+                int base = i * 4;
+                field.set(SEAL_SCRATCH[base], SEAL_SCRATCH[base + 1], SEAL_SCRATCH[base + 2], SEAL_SCRATCH[base + 3]);
+            }
         }
 
         private static void deflectWallWind(SimInput in, int normalX, int normalZ) {
