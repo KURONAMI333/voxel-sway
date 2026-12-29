@@ -888,7 +888,7 @@ public final class VoxFoliagePartingService {
             if (list.isEmpty()) {
                 continue;
             }
-            RenderType rt = RenderType.entityCutoutNoCull(bucket.getKey());
+            RenderType rt = RenderType.entityCutout(bucket.getKey());
             VertexConsumer vc = bufferSource.getBuffer(rt);
             for (int i = 0; i < list.size(); i++) {
                 CutoutDraw d = list.get(i);
@@ -972,6 +972,35 @@ public final class VoxFoliagePartingService {
         vc.vertex(pose.pose(), x1, y0, z1)
                 .color(r, g, b, 255)
                 .uv(1.0f, 1.0f)
+                .overlayCoords(OverlayTexture.NO_OVERLAY)
+                .uv2(packedLight)
+                .normal(pose.normal(), 0.0f, 1.0f, 0.0f)
+                .endVertex();
+
+        vc.vertex(pose.pose(), x1, y0, z1)
+                .color(r, g, b, 255)
+                .uv(1.0f, 1.0f)
+                .overlayCoords(OverlayTexture.NO_OVERLAY)
+                .uv2(packedLight)
+                .normal(pose.normal(), 0.0f, 1.0f, 0.0f)
+                .endVertex();
+        vc.vertex(pose.pose(), x1, y1, z1)
+                .color(r, g, b, 255)
+                .uv(1.0f, 0.0f)
+                .overlayCoords(OverlayTexture.NO_OVERLAY)
+                .uv2(packedLight)
+                .normal(pose.normal(), 0.0f, 1.0f, 0.0f)
+                .endVertex();
+        vc.vertex(pose.pose(), x0, y1, z0)
+                .color(r, g, b, 255)
+                .uv(0.0f, 0.0f)
+                .overlayCoords(OverlayTexture.NO_OVERLAY)
+                .uv2(packedLight)
+                .normal(pose.normal(), 0.0f, 1.0f, 0.0f)
+                .endVertex();
+        vc.vertex(pose.pose(), x0, y0, z0)
+                .color(r, g, b, 255)
+                .uv(0.0f, 1.0f)
                 .overlayCoords(OverlayTexture.NO_OVERLAY)
                 .uv2(packedLight)
                 .normal(pose.normal(), 0.0f, 1.0f, 0.0f)

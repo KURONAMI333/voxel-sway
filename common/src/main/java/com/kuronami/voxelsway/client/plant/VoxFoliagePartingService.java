@@ -888,7 +888,7 @@ public final class VoxFoliagePartingService {
             if (list.isEmpty()) {
                 continue;
             }
-            RenderType rt = RenderType.entityCutoutNoCull(bucket.getKey());
+            RenderType rt = RenderType.entityCutout(bucket.getKey());
             VertexConsumer vc = bufferSource.getBuffer(rt);
             for (int i = 0; i < list.size(); i++) {
                 CutoutDraw d = list.get(i);
@@ -948,6 +948,8 @@ public final class VoxFoliagePartingService {
                                  float x0, float y0, float z0,
                                  float x1, float y1, float z1,
                                  int r, int g, int b, int packedLight) {
+        // Emit front- and reverse-wound culled quads so both sides stay gl_FrontFacing=true with
+        // upward normal (0,+1,0) and Iris shaders never flip backfaces to dark (0,-1,0).
         vc.addVertex(pose, x0, y0, z0)
                 .setColor(r, g, b, 255)
                 .setUv(0.0f, 1.0f)
@@ -969,6 +971,31 @@ public final class VoxFoliagePartingService {
         vc.addVertex(pose, x1, y0, z1)
                 .setColor(r, g, b, 255)
                 .setUv(1.0f, 1.0f)
+                .setOverlay(OverlayTexture.NO_OVERLAY)
+                .setLight(packedLight)
+                .setNormal(pose, 0.0f, 1.0f, 0.0f);
+
+        vc.addVertex(pose, x1, y0, z1)
+                .setColor(r, g, b, 255)
+                .setUv(1.0f, 1.0f)
+                .setOverlay(OverlayTexture.NO_OVERLAY)
+                .setLight(packedLight)
+                .setNormal(pose, 0.0f, 1.0f, 0.0f);
+        vc.addVertex(pose, x1, y1, z1)
+                .setColor(r, g, b, 255)
+                .setUv(1.0f, 0.0f)
+                .setOverlay(OverlayTexture.NO_OVERLAY)
+                .setLight(packedLight)
+                .setNormal(pose, 0.0f, 1.0f, 0.0f);
+        vc.addVertex(pose, x0, y1, z0)
+                .setColor(r, g, b, 255)
+                .setUv(0.0f, 0.0f)
+                .setOverlay(OverlayTexture.NO_OVERLAY)
+                .setLight(packedLight)
+                .setNormal(pose, 0.0f, 1.0f, 0.0f);
+        vc.addVertex(pose, x0, y0, z0)
+                .setColor(r, g, b, 255)
+                .setUv(0.0f, 1.0f)
                 .setOverlay(OverlayTexture.NO_OVERLAY)
                 .setLight(packedLight)
                 .setNormal(pose, 0.0f, 1.0f, 0.0f);

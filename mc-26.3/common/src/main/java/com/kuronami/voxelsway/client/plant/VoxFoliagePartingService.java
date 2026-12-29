@@ -884,7 +884,7 @@ public final class VoxFoliagePartingService {
             List<CutoutDraw> snapshot = List.copyOf(draws);
             collector.submitCustomGeometry(
                     levelPoseStack,
-                    RenderTypes.entityCutout(bucket.getKey()),
+                    RenderTypes.entityCutoutCull(bucket.getKey()),
                     (pose, vc) -> emitCutoutSnapshot(snapshot, pose, vc));
         }
     }
@@ -950,6 +950,31 @@ public final class VoxFoliagePartingService {
         vc.addVertex(pose, x1, y0, z1)
                 .setColor(r, g, b, 255)
                 .setUv(1.0f, 1.0f)
+                .setOverlay(OverlayTexture.NO_OVERLAY)
+                .setLight(packedLight)
+                .setNormal(pose, 0.0f, 1.0f, 0.0f);
+
+        vc.addVertex(pose, x1, y0, z1)
+                .setColor(r, g, b, 255)
+                .setUv(1.0f, 1.0f)
+                .setOverlay(OverlayTexture.NO_OVERLAY)
+                .setLight(packedLight)
+                .setNormal(pose, 0.0f, 1.0f, 0.0f);
+        vc.addVertex(pose, x1, y1, z1)
+                .setColor(r, g, b, 255)
+                .setUv(1.0f, 0.0f)
+                .setOverlay(OverlayTexture.NO_OVERLAY)
+                .setLight(packedLight)
+                .setNormal(pose, 0.0f, 1.0f, 0.0f);
+        vc.addVertex(pose, x0, y1, z0)
+                .setColor(r, g, b, 255)
+                .setUv(0.0f, 0.0f)
+                .setOverlay(OverlayTexture.NO_OVERLAY)
+                .setLight(packedLight)
+                .setNormal(pose, 0.0f, 1.0f, 0.0f);
+        vc.addVertex(pose, x0, y0, z0)
+                .setColor(r, g, b, 255)
+                .setUv(0.0f, 1.0f)
                 .setOverlay(OverlayTexture.NO_OVERLAY)
                 .setLight(packedLight)
                 .setNormal(pose, 0.0f, 1.0f, 0.0f);
