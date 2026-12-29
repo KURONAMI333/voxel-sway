@@ -4,14 +4,14 @@ import com.kuronami.revox.api.ReVoxQuality;
 import com.kuronami.revox.core.grid.VoxelField;
 import com.kuronami.revox.core.mesh.BakedVoxelMesh;
 import com.kuronami.revox.core.mesh.VoxelMesher;
-import com.kuronami.revox.impl.client.IrisCompat;
 import com.kuronami.revox.impl.client.ReVoxEngine;
-import com.kuronami.revox.impl.client.VoxelMeshSubmitter;
+import com.kuronami.voxelsway.client.VoxelSwayClientRuntime.WorldPassBatch;
 import com.kuronami.voxelsway.client.config.VoxelSwayConfigState;
-import com.mojang.blaze3d.vertex.PoseStack;
-import com.mojang.blaze3d.vertex.VertexConsumer;
 import java.util.ArrayList;
+import java.util.Collections;
+import java.util.Comparator;
 import java.util.Iterator;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -20,13 +20,10 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.renderer.LevelRenderer;
 import net.minecraft.client.renderer.LightTexture;
-import net.minecraft.client.renderer.MultiBufferSource;
-import net.minecraft.client.renderer.RenderType;
 import net.minecraft.core.BlockPos;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.player.Player;
-import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.DoublePlantBlock;
 import net.minecraft.world.level.block.state.BlockState;
@@ -36,19 +33,25 @@ import net.minecraft.world.level.chunk.LevelChunkSection;
 import net.minecraft.world.phys.Vec3;
 
 /**
- * Near-player grass, flower, and crop parting with an 8x8 hysteresis window promotion scheme.
+ * Near-player grass, flower, and crop parting with a player-centered radius-hysteresis promotion
+ * ring ({@code R_PROMOTE = 4.6B}, {@code R_DEMOTE = 7.2B}, scan stride {@code 2.0B}).
  *
- * <p>Only the 2x2 grid of 8x8 horizontal cells centered around the player is promoted (with 2.5B
- * border hysteresis), preventing per-step {@code setSectionDirty} spikes. Resting plants share a
- * pre-baked 0-degree rest mesh and skip both simulation and remeshing until a {@link LivingEntity}
- * approaches within 2.2B; after passing, a damped spring ({@code k=28, c=6.5}) recovers smoothly in
- * 0.6..0.9 seconds and returns to zero-CPU rest.</p>
+ * <p>Because {@code R_PROMOTE - SCAN_STRIDE = 2.6B > WAKE_RADIUS (2.4B)}, every plant within
+ * parting reach is guaranteed promoted even in 100%-dense meadows or wheat fields, while the
+ * {@code 2.6B} demotion hysteresis and {@code 2.0B} stride eliminate per-step rebuild spikes.
+ * Resting plants share a quantized LRU-cached rest mesh and skip simulation until a
+ * {@link LivingEntity} approaches within {@code 2.4B}.</p>
  */
 public final class VoxFoliagePartingService {
 
-    private static final double WINDOW_HYSTERESIS_HALF = 6.5; // 4.0 + 2.5B hysteresis around 8x8 midpoint
-    private static final int Y_HALF_SPAN = 7;
-    private static final double Y_SHIFT_THRESHOLD = 6.0;
+    private static final double PROMOTE_RADIUS = 4.6;
+    private static final double DEMOTE_RADIUS = 7.2;
+    private static final double PROMOTE_RADIUS_SQ = PROMOTE_RADIUS * PROMOTE_RADIUS;
+    private static final double DEMOTE_RADIUS_SQ = DEMOTE_RADIUS * DEMOTE_RADIUS;
+    private static final double SCAN_STRIDE = 2.0;
+    private static final double SCAN_STRIDE_SQ = SCAN_STRIDE * SCAN_STRIDE;
+    private static final int Y_PROMOTE_SPAN = 3;
+    private static final int Y_DEMOTE_SPAN = 5;
     private static final double PARTING_RADIUS = 2.2;
     private static final double WAKE_RADIUS = 2.4;
     private static final double PARTING_RADIUS_SQ = PARTING_RADIUS * PARTING_RADIUS;
@@ -57,18 +60,26 @@ public final class VoxFoliagePartingService {
     private static final double SPRING_STIFFNESS = 28.0;
     private static final double SPRING_DAMPING = 6.5;
     private static final double REST_EPSILON = 0.01;
-    private static final double REMESH_STEP_SQ = (0.5 / 16.0) * (0.5 / 16.0);
+    private static final double REMESH_STEP_SQ = (0.65 / 16.0) * (0.65 / 16.0);
     private static final int MAX_REST_CACHE_SIZE = 256;
+    private static final double EVICT_MARGIN_BLOCKS = 2.5;
+    private static final long EVICT_GRACE_TICKS = 40L;
+    private static final int MAX_EVICTIONS_PER_TICK = 4;
+    private static final int ENTITY_POOL_CAP = 32;
 
-    private record RestKey(BlockState lower, BlockState upper, int tintRgb) {
+    private record RestKey(BlockState lower, BlockState upper, int quantizedTint) {
     }
 
     private record RestPair(BakedVoxelMesh color, BakedVoxelMesh shadow) {
     }
 
+    private record Candidate(BlockPos pos, BlockState state, double distSq) {
+    }
+
     private static final class EntitySample {
         double x, y, z, vx, vz, speed;
         boolean moving;
+        boolean isPlayer;
     }
 
     private static final class Entry {
@@ -80,6 +91,9 @@ public final class VoxFoliagePartingService {
         final int tintRgb;
         final Vec3 visualOffset;
         final RestPair restPair;
+        final long createdTick;
+        final int instanceHash;
+        int cachedPackedLight = LightTexture.FULL_BRIGHT;
         BakedVoxelMesh activeColor;
         BakedVoxelMesh activeShadow;
         double tiltX;
@@ -92,7 +106,7 @@ public final class VoxFoliagePartingService {
         boolean activeMeshedOnce;
 
         Entry(BlockPos basePos, BlockState lowerState, BlockState upperState,
-              int tintRgb, Vec3 visualOffset, RestPair restPair) {
+              int tintRgb, Vec3 visualOffset, RestPair restPair, long createdTick) {
             this.basePos = basePos;
             this.lowerState = lowerState;
             this.upperState = upperState;
@@ -101,21 +115,38 @@ public final class VoxFoliagePartingService {
             this.tintRgb = tintRgb;
             this.visualOffset = visualOffset;
             this.restPair = restPair;
+            this.createdTick = createdTick;
+            this.instanceHash = basePos.hashCode();
         }
     }
 
     private static final Map<BlockPos, Entry> ENTRIES = new ConcurrentHashMap<>();
     private static final Set<BlockPos> DYNAMIC_BLOCKS = ConcurrentHashMap.newKeySet();
-    private static final Map<RestKey, RestPair> REST_CACHE = new ConcurrentHashMap<>();
+    private static final Map<RestKey, RestPair> REST_CACHE = Collections.synchronizedMap(
+            new LinkedHashMap<>(128, 0.75f, true) {
+                @Override
+                protected boolean removeEldestEntry(Map.Entry<RestKey, RestPair> eldest) {
+                    return size() > MAX_REST_CACHE_SIZE;
+                }
+            });
     private static final VoxelField SCRATCH_FIELD = new VoxelField();
     private static final VoxelMesher VOXEL_MESHER = new VoxelMesher();
-    private static final List<EntitySample> ENTITY_SCRATCH = new ArrayList<>(24);
+    private static final EntitySample[] ENTITY_POOL = new EntitySample[ENTITY_POOL_CAP];
+    private static int entityCount;
     private static final List<BlockPos> DIRTY_SCRATCH = new ArrayList<>(64);
+    private static final List<Candidate> CANDIDATE_SCRATCH = new ArrayList<>(96);
 
-    private static boolean hasWindow;
-    private static int activeBaseGx;
-    private static int activeBaseGz;
-    private static double activeCenterY;
+    private static boolean hasScanAnchor;
+    private static boolean hadUnloadedChunk;
+    private static double lastScanX;
+    private static double lastScanY;
+    private static double lastScanZ;
+
+    static {
+        for (int i = 0; i < ENTITY_POOL_CAP; i++) {
+            ENTITY_POOL[i] = new EntitySample();
+        }
+    }
 
     private VoxFoliagePartingService() {
     }
@@ -124,7 +155,14 @@ public final class VoxFoliagePartingService {
         ENTRIES.clear();
         DYNAMIC_BLOCKS.clear();
         REST_CACHE.clear();
-        hasWindow = false;
+        hasScanAnchor = false;
+        hadUnloadedChunk = false;
+    }
+
+    public static void onConfigDisabled(Minecraft mc) {
+        if (!ENTRIES.isEmpty() || !DYNAMIC_BLOCKS.isEmpty()) {
+            clearWithDirtySections(mc);
+        }
     }
 
     public static void clearTextures() {
@@ -133,7 +171,7 @@ public final class VoxFoliagePartingService {
     }
 
     public static boolean isDynamicBlock(BlockPos pos) {
-        return pos != null && DYNAMIC_BLOCKS.contains(pos);
+        return !DYNAMIC_BLOCKS.isEmpty() && pos != null && DYNAMIC_BLOCKS.contains(pos);
     }
 
     public static void tick(Minecraft mc, ClientLevel level, double timeSec, double dt, long simTick) {
@@ -150,6 +188,9 @@ public final class VoxFoliagePartingService {
 
         DIRTY_SCRATCH.clear();
         int maxEntries = maxEntriesFor(quality);
+        double px = mc.player.getX();
+        double py = mc.player.getY();
+        double pz = mc.player.getZ();
 
         // 1. Per-tick lightweight liveness check (grass cut, flower picked, crop harvested/grown).
         List<Entry> replacements = null;
@@ -168,7 +209,7 @@ public final class VoxFoliagePartingService {
             if (lowerChanged || upperChanged) {
                 removeDynamicBlocks(e, DIRTY_SCRATCH);
                 if (DynamicBlockTargets.isPartableFoliage(curLower)) {
-                    Entry rebuilt = createEntry(mc, level, e.basePos, curLower);
+                    Entry rebuilt = createEntry(mc, level, e.basePos, curLower, simTick);
                     if (rebuilt != null) {
                         addDynamicBlocks(rebuilt, DIRTY_SCRATCH);
                         if (replacements == null) {
@@ -187,47 +228,37 @@ public final class VoxFoliagePartingService {
             }
         }
 
-        // 2. 8x8 hysteresis window promotion/demotion (only runs when crossing 8x8 cell + 2.5B border).
-        double px = mc.player.getX();
-        double py = mc.player.getY();
-        double pz = mc.player.getZ();
-        double windowCenterX = (activeBaseGx + 1) * 8.0;
-        double windowCenterZ = (activeBaseGz + 1) * 8.0;
-        boolean shifted = !hasWindow
-                || Math.abs(px - windowCenterX) > WINDOW_HYSTERESIS_HALF
-                || Math.abs(pz - windowCenterZ) > WINDOW_HYSTERESIS_HALF
-                || Math.abs(py - activeCenterY) > Y_SHIFT_THRESHOLD;
+        // 2. Player-centered radius-hysteresis promotion/demotion (stride 2.0B, or retry when chunks finish loading).
+        double moveDx = px - lastScanX;
+        double moveDy = py - lastScanY;
+        double moveDz = pz - lastScanZ;
+        boolean shouldScan = !hasScanAnchor
+                || hadUnloadedChunk
+                || (moveDx * moveDx + moveDz * moveDz) >= SCAN_STRIDE_SQ
+                || Math.abs(moveDy) >= 2.0;
 
-        if (shifted) {
-            int newBaseGx = (int) Math.floor((px - 4.0) / 8.0);
-            int newBaseGz = (int) Math.floor((pz - 4.0) / 8.0);
-            int minX = newBaseGx * 8;
-            int maxX = (newBaseGx + 2) * 8 - 1;
-            int minZ = newBaseGz * 8;
-            int maxZ = (newBaseGz + 2) * 8 - 1;
-            int minY = Math.max(level.getMinBuildHeight(), (int) Math.floor(py) - Y_HALF_SPAN);
-            int maxY = Math.min(level.getMaxBuildHeight() - 1, (int) Math.floor(py) + Y_HALF_SPAN);
-
-            // Demote entries outside the new 2x2 window.
+        if (shouldScan) {
+            // Demote entries outside the wide 7.2B hysteresis radius (with retiring overlap so zero vanish).
             Iterator<Map.Entry<BlockPos, Entry>> demoteIt = ENTRIES.entrySet().iterator();
             while (demoteIt.hasNext()) {
                 Entry e = demoteIt.next().getValue();
-                int ex = e.basePos.getX();
-                int ey = e.basePos.getY();
-                int ez = e.basePos.getZ();
-                if (ex < minX || ex > maxX || ez < minZ || ez > maxZ || ey < minY || ey > maxY) {
+                double ex = e.basePos.getX() + 0.5 - px;
+                double ez = e.basePos.getZ() + 0.5 - pz;
+                int ey = Math.abs(e.basePos.getY() - (int) Math.floor(py));
+                if (ex * ex + ez * ez > DEMOTE_RADIUS_SQ || ey > Y_DEMOTE_SPAN) {
+                    retireEntry(e);
                     demoteIt.remove();
                     removeDynamicBlocks(e, DIRTY_SCRATCH);
                 }
             }
 
-            // Promote foliage in the new 2x2 window (scanning only missing cells).
-            promoteWindow(mc, level, mc.player, maxEntries, minX, maxX, minY, maxY, minZ, maxZ, DIRTY_SCRATCH);
+            // Collect nearby candidates within R_PROMOTE = 4.6B, sort nearest-first, then create winners only.
+            promoteNearPlayer(mc, level, mc.player, maxEntries, simTick, DIRTY_SCRATCH);
 
-            activeBaseGx = newBaseGx;
-            activeBaseGz = newBaseGz;
-            activeCenterY = py;
-            hasWindow = true;
+            lastScanX = px;
+            lastScanY = py;
+            lastScanZ = pz;
+            hasScanAnchor = true;
         }
 
         if (ENTRIES.size() > maxEntries) {
@@ -238,11 +269,16 @@ public final class VoxFoliagePartingService {
             DynamicBlockRegistry.markSectionsDirtyBatch(mc, DIRTY_SCRATCH);
         }
 
-        // 3. Collect nearby LivingEntities once, then simulate ONLY non-resting or entity-proximal entries.
+        // 3. Collect nearby LivingEntities once, then refresh light + simulate non-resting/proximal entries.
         collectNearbyEntities(level, mc.player);
         double stepDt = Math.min(0.1, Math.max(0.01, dt));
 
         for (Entry e : ENTRIES.values()) {
+            if (((simTick + e.instanceHash) & 3L) == 0L || e.cachedPackedLight == LightTexture.FULL_BRIGHT) {
+                e.cachedPackedLight = level.hasChunkAt(e.basePos)
+                        ? LevelRenderer.getLightColor(level, e.basePos)
+                        : LightTexture.FULL_BRIGHT;
+            }
             double plantX = e.basePos.getX() + 0.5 + e.visualOffset.x;
             double plantY = e.basePos.getY() + (e.isTall ? 0.9 : 0.45);
             double plantZ = e.basePos.getZ() + 0.5 + e.visualOffset.z;
@@ -251,8 +287,8 @@ public final class VoxFoliagePartingService {
             double targetZ = 0.0;
             boolean entityNear = false;
 
-            for (int i = 0; i < ENTITY_SCRATCH.size(); i++) {
-                EntitySample s = ENTITY_SCRATCH.get(i);
+            for (int i = 0; i < entityCount; i++) {
+                EntitySample s = ENTITY_POOL[i];
                 if (Math.abs(s.y - plantY) > 1.8) {
                     continue;
                 }
@@ -262,12 +298,14 @@ public final class VoxFoliagePartingService {
                 if (dSq > WAKE_RADIUS_SQ) {
                     continue;
                 }
+                // Stationary non-player entities gently nudge only when very close; moving entities & players part fully.
+                double weight = (s.moving || s.isPlayer) ? 1.0 : 0.25;
                 entityNear = true;
                 if (dSq > PARTING_RADIUS_SQ) {
                     continue;
                 }
                 double dist = Math.sqrt(dSq);
-                double falloff = 1.0 - (dist / PARTING_RADIUS);
+                double falloff = (1.0 - (dist / PARTING_RADIUS)) * weight;
                 double invDist = dist > 0.15 ? (1.0 / dist) : (1.0 / 0.15);
                 double nx = rx * invDist;
                 double nz = rz * invDist;
@@ -277,7 +315,6 @@ public final class VoxFoliagePartingService {
                 if (s.moving) {
                     double fx = s.vx / s.speed;
                     double fz = s.vz / s.speed;
-                    // Lateral normal pushing left or right relative to the entity's path.
                     double cross = fx * rz - fz * rx;
                     double sideSign = cross >= 0.0 ? 1.0 : -1.0;
                     double lx = -fz * sideSign;
@@ -346,11 +383,21 @@ public final class VoxFoliagePartingService {
         }
     }
 
+    private static void retireEntry(Entry e) {
+        BakedVoxelMesh color = (e.resting || !e.activeMeshedOnce) ? e.restPair.color() : e.activeColor;
+        BakedVoxelMesh shadow = (e.resting || !e.activeMeshedOnce) ? e.restPair.shadow() : e.activeShadow;
+        DynamicBlockRegistry.retireSingle(color, shadow,
+                e.basePos.getX() + e.visualOffset.x,
+                e.basePos.getY() + e.visualOffset.y,
+                e.basePos.getZ() + e.visualOffset.z,
+                e.cachedPackedLight, false);
+    }
+
     private static int maxEntriesFor(ReVoxQuality quality) {
         return switch (quality) {
             case LOW -> 64;
-            case STANDARD -> 128;
-            case HIGH -> 192;
+            case STANDARD -> 80;
+            case HIGH -> 112;
             case OFF -> 0;
         };
     }
@@ -358,6 +405,7 @@ public final class VoxFoliagePartingService {
     private static void clearWithDirtySections(Minecraft mc) {
         DIRTY_SCRATCH.clear();
         for (Entry e : ENTRIES.values()) {
+            retireEntry(e);
             DIRTY_SCRATCH.add(e.basePos);
             if (e.isTall) {
                 DIRTY_SCRATCH.add(e.basePos.above());
@@ -366,7 +414,8 @@ public final class VoxFoliagePartingService {
         ENTRIES.clear();
         DYNAMIC_BLOCKS.clear();
         REST_CACHE.clear();
-        hasWindow = false;
+        hasScanAnchor = false;
+        hadUnloadedChunk = false;
         DynamicBlockRegistry.markSectionsDirtyBatch(mc, DIRTY_SCRATCH);
     }
 
@@ -376,24 +425,37 @@ public final class VoxFoliagePartingService {
         for (int i = Math.max(0, maxEntries); i < sorted.size(); i++) {
             Entry excess = sorted.get(i);
             if (ENTRIES.remove(excess.basePos, excess)) {
+                retireEntry(excess);
                 removeDynamicBlocks(excess, dirtyOut);
             }
         }
     }
 
-    private static void promoteWindow(Minecraft mc, ClientLevel level, Player player, int maxEntries,
-                                      int minX, int maxX, int minY, int maxY, int minZ, int maxZ,
-                                      List<BlockPos> dirtyOut) {
+    private static void promoteNearPlayer(Minecraft mc, ClientLevel level, Player player, int maxEntries,
+                                          long simTick, List<BlockPos> dirtyOut) {
+        double px = player.getX();
+        double py = player.getY();
+        double pz = player.getZ();
+        int minX = (int) Math.floor(px - PROMOTE_RADIUS);
+        int maxX = (int) Math.ceil(px + PROMOTE_RADIUS);
+        int minZ = (int) Math.floor(pz - PROMOTE_RADIUS);
+        int maxZ = (int) Math.ceil(pz + PROMOTE_RADIUS);
+        int minY = Math.max(level.getMinBuildHeight(), (int) Math.floor(py) - Y_PROMOTE_SPAN);
+        int maxY = Math.min(level.getMaxBuildHeight() - 1, (int) Math.floor(py) + Y_PROMOTE_SPAN);
+
         int minCx = minX >> 4;
         int maxCx = maxX >> 4;
         int minCz = minZ >> 4;
         int maxCz = maxZ >> 4;
+        hadUnloadedChunk = false;
+        CANDIDATE_SCRATCH.clear();
         BlockPos.MutableBlockPos pos = new BlockPos.MutableBlockPos();
 
         for (int cx = minCx; cx <= maxCx; cx++) {
             for (int cz = minCz; cz <= maxCz; cz++) {
                 ChunkAccess chunk = level.getChunkSource().getChunk(cx, cz, false);
                 if (chunk == null) {
+                    hadUnloadedChunk = true;
                     continue;
                 }
                 int chunkX0 = cx << 4;
@@ -426,7 +488,14 @@ public final class VoxFoliagePartingService {
                         int wy = secY0 + ly;
                         for (int lx = lxStart; lx <= lxEnd; lx++) {
                             int wx = chunkX0 + lx;
+                            double dx = (wx + 0.5) - px;
                             for (int lz = lzStart; lz <= lzEnd; lz++) {
+                                int wz = chunkZ0 + lz;
+                                double dz = (wz + 0.5) - pz;
+                                double horizSq = dx * dx + dz * dz;
+                                if (horizSq > PROMOTE_RADIUS_SQ) {
+                                    continue;
+                                }
                                 BlockState state = section.getBlockState(lx, ly, lz);
                                 if (!DynamicBlockTargets.isPartableFoliage(state)) {
                                     continue;
@@ -436,52 +505,62 @@ public final class VoxFoliagePartingService {
                                         && state.getValue(DoublePlantBlock.HALF) == DoubleBlockHalf.UPPER) {
                                     continue;
                                 }
-                                pos.set(wx, wy, chunkZ0 + lz);
-                                BlockPos imm = pos.immutable();
-                                if (ENTRIES.containsKey(imm)) {
+                                pos.set(wx, wy, wz);
+                                if (ENTRIES.containsKey(pos)) {
                                     continue;
                                 }
-                                tryRegister(mc, level, player, maxEntries, imm, state, dirtyOut);
+                                double dy = (wy + 0.5) - py;
+                                CANDIDATE_SCRATCH.add(new Candidate(pos.immutable(), state, horizSq + dy * dy));
                             }
                         }
                     }
                 }
             }
         }
-    }
 
-    private static void tryRegister(Minecraft mc, ClientLevel level, Player player, int maxEntries,
-                                    BlockPos basePos, BlockState lowerState, List<BlockPos> dirtyOut) {
-        if (maxEntries <= 0) {
+        if (CANDIDATE_SCRATCH.isEmpty()) {
             return;
         }
-        double distSq = distSqToPlayer(basePos, player);
-        if (ENTRIES.size() >= maxEntries) {
-            Entry farthest = null;
-            double farthestDistSq = -1.0;
-            for (Entry existing : ENTRIES.values()) {
-                double d = distSqToPlayer(existing.basePos, player);
-                if (d > farthestDistSq) {
-                    farthestDistSq = d;
-                    farthest = existing;
+        CANDIDATE_SCRATCH.sort(Comparator.comparingDouble(Candidate::distSq));
+
+        int evictions = 0;
+        for (int i = 0; i < CANDIDATE_SCRATCH.size(); i++) {
+            Candidate c = CANDIDATE_SCRATCH.get(i);
+            if (ENTRIES.size() >= maxEntries) {
+                if (evictions >= MAX_EVICTIONS_PER_TICK) {
+                    break;
+                }
+                Entry farthest = null;
+                double farthestDistSq = -1.0;
+                for (Entry existing : ENTRIES.values()) {
+                    if (simTick - existing.createdTick < EVICT_GRACE_TICKS) {
+                        continue;
+                    }
+                    double d = distSqToPlayer(existing.basePos, player);
+                    if (d > farthestDistSq) {
+                        farthestDistSq = d;
+                        farthest = existing;
+                    }
+                }
+                if (farthest == null || Math.sqrt(farthestDistSq) - Math.sqrt(c.distSq()) < EVICT_MARGIN_BLOCKS) {
+                    break;
+                }
+                if (ENTRIES.remove(farthest.basePos, farthest)) {
+                    evictions++;
+                    retireEntry(farthest);
+                    removeDynamicBlocks(farthest, dirtyOut);
                 }
             }
-            if (farthest == null || farthestDistSq <= distSq) {
-                return;
-            }
-            if (ENTRIES.remove(farthest.basePos, farthest)) {
-                removeDynamicBlocks(farthest, dirtyOut);
+            Entry entry = createEntry(mc, level, c.pos(), c.state(), simTick);
+            if (entry != null) {
+                ENTRIES.put(c.pos(), entry);
+                addDynamicBlocks(entry, dirtyOut);
             }
         }
-        Entry entry = createEntry(mc, level, basePos, lowerState);
-        if (entry == null) {
-            return;
-        }
-        ENTRIES.put(basePos, entry);
-        addDynamicBlocks(entry, dirtyOut);
     }
 
-    private static Entry createEntry(Minecraft mc, ClientLevel level, BlockPos basePos, BlockState lowerState) {
+    private static Entry createEntry(Minecraft mc, ClientLevel level, BlockPos basePos,
+                                     BlockState lowerState, long simTick) {
         BlockState upperState = null;
         if (DynamicBlockTargets.isDoublePlant(lowerState)) {
             BlockState candidate = level.getBlockState(basePos.above());
@@ -493,11 +572,16 @@ public final class VoxFoliagePartingService {
         int tintRgb = mc.getBlockColors().getColor(lowerState, level, basePos, 0);
         Vec3 offset = lowerState.getOffset(level, basePos);
         RestPair restPair = getOrBuildRestMesh(lowerState, upperState, tintRgb);
-        return new Entry(basePos, lowerState, upperState, tintRgb, offset, restPair);
+        Entry e = new Entry(basePos, lowerState, upperState, tintRgb, offset, restPair, simTick);
+        e.cachedPackedLight = level.hasChunkAt(basePos)
+                ? LevelRenderer.getLightColor(level, basePos)
+                : LightTexture.FULL_BRIGHT;
+        return e;
     }
 
     private static RestPair getOrBuildRestMesh(BlockState lowerState, BlockState upperState, int tintRgb) {
-        RestKey key = new RestKey(lowerState, upperState, tintRgb);
+        int qTint = tintRgb == -1 ? -1 : (tintRgb & 0xF0F0F0);
+        RestKey key = new RestKey(lowerState, upperState, qTint);
         RestPair cached = REST_CACHE.get(key);
         if (cached != null) {
             return cached;
@@ -507,9 +591,7 @@ public final class VoxFoliagePartingService {
         bakeFoliageMesh(lowerState, upperState, tintRgb, DynamicBlockTargets.isCrop(lowerState),
                 0.0, 0.0, color, shadow);
         RestPair pair = new RestPair(color, shadow);
-        if (REST_CACHE.size() < MAX_REST_CACHE_SIZE) {
-            REST_CACHE.put(key, pair);
-        }
+        REST_CACHE.put(key, pair);
         return pair;
     }
 
@@ -531,19 +613,19 @@ public final class VoxFoliagePartingService {
             PlantTextureCache.rasterizeCropPlant(SCRATCH_FIELD, tex16, tintRgb, tiltX, tiltZ);
         } else if (upperState != null) {
             int[] lowerTex = PlantTextureCache.getTexture16(lowerState);
-            double tiltSq = tiltX * tiltX + tiltZ * tiltZ;
-            double yScale = Math.sqrt(Math.max(0.45, 1.0 - 0.50 * tiltSq));
             double midX = tiltX * 0.38;
             double midZ = tiltZ * 0.38;
+            double lowerTiltSq = midX * midX + midZ * midZ;
+            double lowerYScale = Math.sqrt(Math.max(0.35, 1.0 - 0.55 * lowerTiltSq));
             PlantTextureCache.rasterizeCrossPlant(
                     SCRATCH_FIELD, lowerTex, tintRgb, 0.0, 0.0, 0.0, midX, midZ, false, false);
             if (lowerState.is(Blocks.SUNFLOWER)) {
                 PlantTextureCache.rasterizeSunflowerUpper(
-                        SCRATCH_FIELD, midX, yScale, midZ, tiltX * 0.62, tiltZ * 0.62);
+                        SCRATCH_FIELD, midX, lowerYScale, midZ, tiltX * 0.62, tiltZ * 0.62);
             } else {
                 int[] upperTex = PlantTextureCache.getTexture16(upperState);
                 PlantTextureCache.rasterizeCrossPlant(
-                        SCRATCH_FIELD, upperTex, tintRgb, midX, yScale, midZ,
+                        SCRATCH_FIELD, upperTex, tintRgb, midX, lowerYScale, midZ,
                         tiltX * 0.62, tiltZ * 0.62, false, false);
             }
         } else {
@@ -575,12 +657,15 @@ public final class VoxFoliagePartingService {
     }
 
     private static void collectNearbyEntities(ClientLevel level, Player player) {
-        ENTITY_SCRATCH.clear();
+        entityCount = 0;
         double px = player.getX();
         double py = player.getY();
         double pz = player.getZ();
-        double maxRangeSq = 15.0 * 15.0;
+        double maxRangeSq = 12.0 * 12.0;
         for (Entity entity : level.entitiesForRendering()) {
+            if (entityCount >= ENTITY_POOL_CAP) {
+                break;
+            }
             if (!(entity instanceof LivingEntity living) || living.isRemoved()) {
                 continue;
             }
@@ -590,7 +675,7 @@ public final class VoxFoliagePartingService {
             if (dx * dx + dy * dy + dz * dz > maxRangeSq) {
                 continue;
             }
-            EntitySample sample = new EntitySample();
+            EntitySample sample = ENTITY_POOL[entityCount++];
             sample.x = living.getX();
             sample.y = living.getY() + living.getBbHeight() * 0.35;
             sample.z = living.getZ();
@@ -598,54 +683,32 @@ public final class VoxFoliagePartingService {
             sample.vz = living.getZ() - living.zo;
             sample.speed = Math.sqrt(sample.vx * sample.vx + sample.vz * sample.vz);
             sample.moving = sample.speed > 0.01;
-            ENTITY_SCRATCH.add(sample);
+            sample.isPlayer = (living == player);
         }
     }
 
-    public static void render(PoseStack levelPoseStack, MultiBufferSource bufferSource,
-                              ClientLevel level, Vec3 camPos) {
-        if (levelPoseStack == null || bufferSource == null || level == null || camPos == null
-                || !VoxelSwayConfigState.isFoliagePartingActive() || ENTRIES.isEmpty()) {
+    public static void render(WorldPassBatch batch) {
+        // Ground foliage skips Iris shadow pass to keep shader frame-time lean.
+        if (batch.shadowPass || !VoxelSwayConfigState.isFoliagePartingActive()
+                || ENTRIES.isEmpty() || !batch.hasBudget()) {
             return;
         }
-        PoseStack.Pose pose = levelPoseStack.last();
-        RenderType rt = RenderType.entitySolid(VoxelMeshSubmitter.WHITE_16X16);
-        VertexConsumer vc = null;
-        boolean shadowPass = IrisCompat.isRenderingShadowPass();
-        boolean isNether = level.dimension() == Level.NETHER;
-        boolean drewAny = false;
-
+        double maxDistSq = 12.0 * 12.0;
         for (Entry e : ENTRIES.values()) {
-            BakedVoxelMesh mesh;
-            if (e.resting || !e.activeMeshedOnce) {
-                mesh = shadowPass ? e.restPair.shadow() : e.restPair.color();
-            } else {
-                mesh = shadowPass ? e.activeShadow : e.activeColor;
+            if (!batch.hasBudget()) {
+                break;
             }
+            BakedVoxelMesh mesh = (e.resting || !e.activeMeshedOnce) ? e.restPair.color() : e.activeColor;
             if (mesh == null || mesh.quadCount() <= 0) {
                 continue;
             }
-            float offX = (float) (e.basePos.getX() + e.visualOffset.x - camPos.x);
-            float offY = (float) (e.basePos.getY() + e.visualOffset.y - camPos.y);
-            float offZ = (float) (e.basePos.getZ() + e.visualOffset.z - camPos.z);
-            int packedLight = shadowPass
-                    ? LightTexture.FULL_BRIGHT
-                    : (level.hasChunkAt(e.basePos)
-                            ? LevelRenderer.getLightColor(level, e.basePos)
-                            : LightTexture.FULL_BRIGHT);
-            if (vc == null) {
-                vc = bufferSource.getBuffer(rt);
+            float offX = (float) (e.basePos.getX() + e.visualOffset.x - batch.camPos.x);
+            float offY = (float) (e.basePos.getY() + e.visualOffset.y - batch.camPos.y);
+            float offZ = (float) (e.basePos.getZ() + e.visualOffset.z - batch.camPos.z);
+            if (!batch.isVisible(offX, offY, offZ, maxDistSq)) {
+                continue;
             }
-            if (shadowPass) {
-                VoxelMeshSubmitter.submitShadow(mesh, pose, vc, packedLight, offX, offY, offZ);
-            } else {
-                VoxelMeshSubmitter.submit(mesh, pose, vc, packedLight, false, isNether, offX, offY, offZ);
-            }
-            drewAny = true;
-        }
-
-        if (drewAny && bufferSource instanceof MultiBufferSource.BufferSource bs) {
-            bs.endBatch(rt);
+            batch.submit(mesh, e.cachedPackedLight, offX, offY, offZ);
         }
     }
 

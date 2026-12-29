@@ -102,7 +102,7 @@ public final class VoxBannerRegistry {
             in.dt = step;
             VoxelSwayClientRuntime.fillEnvironment(level, pos.getX() + 0.5, pos.getY() + 1.0,
                     pos.getZ() + 0.5, timeSec, in);
-            float weatherScale = weatherWindScale(in.rain, in.thunder);
+            float weatherScale = VoxelSwayClientRuntime.bannerWeatherWindScale(in.rain, in.thunder);
             in.windX *= weatherScale;
             in.windZ *= weatherScale;
             if (isWall) {
@@ -184,16 +184,6 @@ public final class VoxBannerRegistry {
                 int base = i * 4;
                 field.set(SEAL_SCRATCH[base], SEAL_SCRATCH[base + 1], SEAL_SCRATCH[base + 2], SEAL_SCRATCH[base + 3]);
             }
-        }
-
-        private static float weatherWindScale(float rain, float thunder) {
-            if (thunder >= 0.05f) {
-                return 1.0f + 0.15f * thunder;
-            }
-            if (rain >= 0.05f) {
-                return 0.62f + 0.38f * rain;
-            }
-            return 0.62f;
         }
 
         private static void deflectWallWind(SimInput in, int normalX, int normalZ) {

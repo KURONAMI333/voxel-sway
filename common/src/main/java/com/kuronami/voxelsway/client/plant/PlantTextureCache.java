@@ -198,7 +198,9 @@ public final class PlantTextureCache {
     }
 
     /**
-     * Rasterizes a vanilla X-cross plant into {@code field} with quadratic bend {@code h*h}.
+     * Rasterizes a vanilla cross plant as an axis-aligned 1/16 {@code +} cross with quadratic bend
+     * {@code h*h}. Axis-aligned planes greedy-mesh cleanly into crisp 1-voxel-thick blades with
+     * 4x-5x fewer quads than staircase-diagonal planes.
      */
     public static void rasterizeCrossPlant(
             VoxelField field,
@@ -217,9 +219,11 @@ public final class PlantTextureCache {
         }
         double tiltSq = tiltX * tiltX + tiltZ * tiltZ;
         double yScale = Math.sqrt(Math.max(0.35, 1.0 - 0.55 * tiltSq));
+        int vSteps = tiltSq > 0.04 ? 30 : 15;
+        double vMul = tiltSq > 0.04 ? 0.5 : 1.0;
 
-        for (int iv = 0; iv <= 30; iv++) {
-            double v = iv * 0.5;
+        for (int iv = 0; iv <= vSteps; iv++) {
+            double v = iv * vMul;
             int ty = Math.min(15, (int) (v + 0.25));
             double yLocal = 1.0 - (v / 15.0);
             double h = ceilingHung ? (1.0 - yLocal) : yLocal;
@@ -231,22 +235,20 @@ public final class PlantTextureCache {
                     ? (baseY + 1.0 - (1.0 - pixelCenterY) * yScale)
                     : (baseY + pixelCenterY * yScale);
             int vy = (int) Math.floor(py * 16.0);
+            int centerVx = (int) Math.floor((baseX + 0.5 + dx) * 16.0);
+            int centerVz = (int) Math.floor((baseZ + 0.5 + dz) * 16.0);
 
             int row = ty * 16;
-            for (int iu = 0; iu <= 30; iu++) {
-                double u = iu * 0.5;
-                int tx = Math.min(15, (int) (u + 0.25));
+            for (int tx = 0; tx < 16; tx++) {
                 int packed = packPlantColor(tex16[row + tx], tintRgb, emissiveBerries);
                 if (packed == VoxelColor.EMPTY) {
                     continue;
                 }
-                double span = 0.05 + (u / 15.0) * 0.90;
-                double px1 = baseX + span + dx;
-                double pz1 = baseZ + span + dz;
-                field.setWorldVoxel((int) Math.floor(px1 * 16.0), vy, (int) Math.floor(pz1 * 16.0), packed);
-
-                double pz2 = baseZ + (1.0 - span) + dz;
-                field.setWorldVoxel((int) Math.floor(px1 * 16.0), vy, (int) Math.floor(pz2 * 16.0), packed);
+                double span = (tx + 0.5) / 16.0;
+                int vx = (int) Math.floor((baseX + span + dx) * 16.0);
+                int vz = (int) Math.floor((baseZ + span + dz) * 16.0);
+                field.setWorldVoxel(vx, vy, centerVz, packed);
+                field.setWorldVoxel(centerVx, vy, vz, packed);
             }
         }
     }
@@ -254,7 +256,8 @@ public final class PlantTextureCache {
     /**
      * Rasterizes one block segment of a multi-block cross column (kelp, cave vines, weeping/twisting
      * vines) using a continuous global curve {@code f(s) = 0.35*s + 0.65*s^2} across {@code totalLen}
-     * blocks so adjacent blocks connect seamlessly without slope kinks.
+     * blocks as an axis-aligned 1/16 {@code +} cross so adjacent blocks connect seamlessly without
+     * staircase quad bloat.
      */
     public static void rasterizeCrossPlantSegment(
             VoxelField field,
@@ -273,8 +276,12 @@ public final class PlantTextureCache {
             return;
         }
         int len = Math.max(1, totalLen);
-        for (int iv = 0; iv <= 30; iv++) {
-            double v = iv * 0.5;
+        boolean steep = (tipOffsetX * tipOffsetX + tipOffsetZ * tipOffsetZ) > (0.25 * len * len);
+        int vSteps = steep ? 30 : 15;
+        double vMul = steep ? 0.5 : 1.0;
+
+        for (int iv = 0; iv <= vSteps; iv++) {
+            double v = iv * vMul;
             int ty = Math.min(15, (int) (v + 0.25));
             double yLocal = 1.0 - (v / 15.0);
             double h = ceilingHung ? (1.0 - yLocal) : yLocal;
@@ -285,21 +292,20 @@ public final class PlantTextureCache {
             double distFromAnchor = (segIndex + (0.5 + h * 15.0) / 16.0) * yCompression;
             double py = ceilingHung ? (anchorY - distFromAnchor) : (anchorY + distFromAnchor);
             int vy = (int) Math.floor(py * 16.0);
+            int centerVx = (int) Math.floor((0.5 + dx) * 16.0);
+            int centerVz = (int) Math.floor((0.5 + dz) * 16.0);
 
             int row = ty * 16;
-            for (int iu = 0; iu <= 30; iu++) {
-                double u = iu * 0.5;
-                int tx = Math.min(15, (int) (u + 0.25));
+            for (int tx = 0; tx < 16; tx++) {
                 int packed = packPlantColor(tex16[row + tx], tintRgb, emissiveBerries);
                 if (packed == VoxelColor.EMPTY) {
                     continue;
                 }
-                double span = 0.05 + (u / 15.0) * 0.90;
-                double px = span + dx;
-                double pz1 = span + dz;
-                double pz2 = (1.0 - span) + dz;
-                field.setWorldVoxel((int) Math.floor(px * 16.0), vy, (int) Math.floor(pz1 * 16.0), packed);
-                field.setWorldVoxel((int) Math.floor(px * 16.0), vy, (int) Math.floor(pz2 * 16.0), packed);
+                double span = (tx + 0.5) / 16.0;
+                int vx = (int) Math.floor((span + dx) * 16.0);
+                int vz = (int) Math.floor((span + dz) * 16.0);
+                field.setWorldVoxel(vx, vy, centerVz, packed);
+                field.setWorldVoxel(centerVx, vy, vz, packed);
             }
         }
     }
@@ -378,39 +384,42 @@ public final class PlantTextureCache {
         double tiltSq = tiltX * tiltX + tiltZ * tiltZ;
         double yScale = Math.sqrt(Math.max(0.45, 1.0 - 0.50 * tiltSq));
 
-        for (int iv = 0; iv <= 30; iv++) {
-            double v = iv * 0.5;
+        int vSteps = tiltSq > 0.04 ? 30 : 15;
+        double vMul = tiltSq > 0.04 ? 0.5 : 1.0;
+
+        for (int iv = 0; iv <= vSteps; iv++) {
+            double v = iv * vMul;
             int ty = Math.min(15, (int) (v + 0.25));
             double h = 1.0 - (v / 15.0);
             double bend = h * h;
             double dx = tiltX * bend;
             double dz = tiltZ * bend;
             int vy = (int) Math.floor((0.5 + h * 15.0) * yScale) - 1;
+            int vx4 = (int) Math.floor((0.25 + dx) * 16.0);
+            int vx12 = (int) Math.floor((0.75 + dx) * 16.0);
+            int vz4 = (int) Math.floor((0.25 + dz) * 16.0);
+            int vz12 = (int) Math.floor((0.75 + dz) * 16.0);
 
             int row = ty * 16;
-            for (int iu = 0; iu <= 30; iu++) {
-                double u = iu * 0.5;
-                int tx = Math.min(15, (int) (u + 0.25));
+            for (int tx = 0; tx < 16; tx++) {
                 int packed = packPlantColor(tex16[row + tx], tintRgb, false);
                 if (packed == VoxelColor.EMPTY) {
                     continue;
                 }
-                double span = u / 16.0;
-                // x = 4/16 and 12/16 planes along Z
+                double span = (tx + 0.5) / 16.0;
                 int vzSpan = (int) Math.floor((span + dz) * 16.0);
-                field.setWorldVoxel((int) Math.floor((0.25 + dx) * 16.0), vy, vzSpan, packed);
-                field.setWorldVoxel((int) Math.floor((0.75 + dx) * 16.0), vy, vzSpan, packed);
-                // z = 4/16 and 12/16 planes along X
+                field.setWorldVoxel(vx4, vy, vzSpan, packed);
+                field.setWorldVoxel(vx12, vy, vzSpan, packed);
                 int vxSpan = (int) Math.floor((span + dx) * 16.0);
-                field.setWorldVoxel(vxSpan, vy, (int) Math.floor((0.25 + dz) * 16.0), packed);
-                field.setWorldVoxel(vxSpan, vy, (int) Math.floor((0.75 + dz) * 16.0), packed);
+                field.setWorldVoxel(vxSpan, vy, vz4, packed);
+                field.setWorldVoxel(vxSpan, vy, vz12, packed);
             }
         }
     }
 
     /**
-     * Rasterizes a {@code VineBlock} with active {@code NORTH/SOUTH/EAST/WEST/UP} faces at
-     * vertical block offset {@code baseY}.
+     * Rasterizes a {@code VineBlock} with active {@code NORTH/SOUTH/EAST/WEST/UP} faces flush
+     * against block walls ({@code 0.5/16} and {@code 15.5/16}) and continuous global bending.
      */
     public static void rasterizeVineFace(
             VoxelField field,
@@ -424,7 +433,9 @@ public final class PlantTextureCache {
             double baseY,
             double tiltX,
             double tiltZ,
-            double swayFactor
+            int segIndex,
+            int totalLen,
+            boolean wallPinned
     ) {
         if (field == null || tex16 == null || tex16.length < 256) {
             return;
@@ -446,49 +457,47 @@ public final class PlantTextureCache {
             return;
         }
 
-        for (int iv = 0; iv <= 30; iv++) {
-            double v = iv * 0.5;
-            int ty = Math.min(15, (int) (v + 0.25));
-            double yLocal = 1.0 - (v / 15.0);
+        int len = Math.max(1, totalLen);
+        for (int ty = 0; ty < 16; ty++) {
+            double yLocal = 1.0 - (ty / 15.0);
             double h = 1.0 - yLocal;
-            double bend = (0.30 + 0.70 * h) * swayFactor;
+            double s = Math.max(0.0, Math.min(1.0, (segIndex + h) / (double) len));
+            double bend = wallPinned ? 0.0 : (0.35 * s + 0.65 * s * s);
             double dx = tiltX * bend;
             double dz = tiltZ * bend;
             double yCenter = (0.5 + yLocal * 15.0) / 16.0;
             int vy = (int) Math.floor((baseY + yCenter) * 16.0);
+            int vzNorth = (int) Math.floor((0.5 / 16.0 + dz) * 16.0);
+            int vzSouth = (int) Math.floor((15.5 / 16.0 + dz) * 16.0);
+            int vxWest = (int) Math.floor((0.5 / 16.0 + dx) * 16.0);
+            int vxEast = (int) Math.floor((15.5 / 16.0 + dx) * 16.0);
 
             int row = ty * 16;
-            for (int iu = 0; iu <= 30; iu++) {
-                double u = iu * 0.5;
-                int tx = Math.min(15, (int) (u + 0.25));
+            for (int tx = 0; tx < 16; tx++) {
                 int packed = packPlantColor(tex16[row + tx], tintRgb, false);
                 if (packed == VoxelColor.EMPTY) {
                     continue;
                 }
-                double span = u / 16.0;
+                double span = (tx + 0.5) / 16.0;
                 if (north) {
-                    field.setWorldVoxel((int) Math.floor((span + dx) * 16.0), vy,
-                            (int) Math.floor((1.0 / 16.0 + dz) * 16.0), packed);
+                    field.setWorldVoxel((int) Math.floor((span + dx) * 16.0), vy, vzNorth, packed);
                 }
                 if (south) {
-                    field.setWorldVoxel((int) Math.floor((span + dx) * 16.0), vy,
-                            (int) Math.floor((14.5 / 16.0 + dz) * 16.0), packed);
+                    field.setWorldVoxel((int) Math.floor((span + dx) * 16.0), vy, vzSouth, packed);
                 }
                 if (west) {
-                    field.setWorldVoxel((int) Math.floor((1.0 / 16.0 + dx) * 16.0), vy,
-                            (int) Math.floor((span + dz) * 16.0), packed);
+                    field.setWorldVoxel(vxWest, vy, (int) Math.floor((span + dz) * 16.0), packed);
                 }
                 if (east) {
-                    field.setWorldVoxel((int) Math.floor((14.5 / 16.0 + dx) * 16.0), vy,
-                            (int) Math.floor((span + dz) * 16.0), packed);
+                    field.setWorldVoxel(vxEast, vy, (int) Math.floor((span + dz) * 16.0), packed);
                 }
             }
         }
     }
 
     /**
-     * Rasterizes a 4-corner-pinned X-cross cobweb whose interior sags by {@code (sagX, sagY, sagZ)}
-     * weighted by {@code sin(PI * u) * sin(PI * v)}.
+     * Rasterizes a 4-corner-pinned axis-aligned {@code +} cobweb membrane whose interior sags by
+     * {@code (sagX, sagY, sagZ)} weighted by {@code sin(PI * u) * sin(PI * v)}.
      */
     public static void rasterizeCobweb(
             VoxelField field,
@@ -500,34 +509,29 @@ public final class PlantTextureCache {
         if (field == null || tex16 == null || tex16.length < 256) {
             return;
         }
-        for (int iv = 0; iv <= 30; iv++) {
-            double v = iv * 0.5;
-            int ty = Math.min(15, (int) (v + 0.25));
-            double vNorm = v / 15.0;
+        for (int ty = 0; ty < 16; ty++) {
+            double vNorm = ty / 15.0;
             double sinV = Math.sin(Math.PI * vNorm);
-            double baseY = (0.5 + (15.0 - v)) / 16.0;
+            double baseY = (0.5 + (15.0 - ty)) / 16.0;
 
             int row = ty * 16;
-            for (int iu = 0; iu <= 30; iu++) {
-                double u = iu * 0.5;
-                int tx = Math.min(15, (int) (u + 0.25));
+            for (int tx = 0; tx < 16; tx++) {
                 int packed = packPlantColor(tex16[row + tx], -1, false);
                 if (packed == VoxelColor.EMPTY) {
                     continue;
                 }
-                double uNorm = u / 15.0;
+                double uNorm = tx / 15.0;
                 double w = Math.sin(Math.PI * uNorm) * sinV;
                 double dx = sagX * w;
                 double dy = sagY * w;
                 double dz = sagZ * w;
 
-                double span = 0.05 + uNorm * 0.90;
-                int vx = (int) Math.floor((span + dx) * 16.0);
+                double span = (tx + 0.5) / 16.0;
                 int vy = (int) Math.floor((baseY + dy) * 16.0);
-                int vz1 = (int) Math.floor((span + dz) * 16.0);
-                int vz2 = (int) Math.floor(((1.0 - span) + dz) * 16.0);
-                field.setWorldVoxel(vx, vy, vz1, packed);
-                field.setWorldVoxel(vx, vy, vz2, packed);
+                field.setWorldVoxel((int) Math.floor((span + dx) * 16.0), vy,
+                        (int) Math.floor((0.5 + dz) * 16.0), packed);
+                field.setWorldVoxel((int) Math.floor((0.5 + dx) * 16.0), vy,
+                        (int) Math.floor((span + dz) * 16.0), packed);
             }
         }
     }

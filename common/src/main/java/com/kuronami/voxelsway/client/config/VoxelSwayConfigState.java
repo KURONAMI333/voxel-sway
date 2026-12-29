@@ -3,7 +3,7 @@ package com.kuronami.voxelsway.client.config;
 import com.kuronami.revox.api.ReVoxQuality;
 import com.kuronami.revox.impl.client.CompatModDetector;
 import com.kuronami.revox.impl.client.ReVoxEngine;
-import net.minecraft.client.Minecraft;
+import com.kuronami.voxelsway.client.VoxelSwayClientRuntime;
 
 /**
  * Thread-safe runtime configuration state for Voxel Sway.
@@ -89,7 +89,7 @@ public final class VoxelSwayConfigState {
         boolean changed = hangingChainsAndLanterns != value;
         hangingChainsAndLanterns = value;
         if (changed) {
-            requestLevelRendererRefresh();
+            VoxelSwayClientRuntime.onCategoryConfigChanged();
         }
     }
 
@@ -102,7 +102,7 @@ public final class VoxelSwayConfigState {
         boolean changed = hangingPlants != next;
         hangingPlants = next;
         if (changed) {
-            requestLevelRendererRefresh();
+            VoxelSwayClientRuntime.onCategoryConfigChanged();
         }
     }
 
@@ -111,7 +111,7 @@ public final class VoxelSwayConfigState {
         boolean changed = underwaterPlants != next;
         underwaterPlants = next;
         if (changed) {
-            requestLevelRendererRefresh();
+            VoxelSwayClientRuntime.onCategoryConfigChanged();
         }
     }
 
@@ -120,7 +120,7 @@ public final class VoxelSwayConfigState {
         boolean changed = cobwebs != next;
         cobwebs = next;
         if (changed) {
-            requestLevelRendererRefresh();
+            VoxelSwayClientRuntime.onCategoryConfigChanged();
         }
     }
 
@@ -129,7 +129,7 @@ public final class VoxelSwayConfigState {
         boolean changed = foliageParting != next;
         foliageParting = next;
         if (changed) {
-            requestLevelRendererRefresh();
+            VoxelSwayClientRuntime.onCategoryConfigChanged();
         }
     }
 
@@ -207,39 +207,5 @@ public final class VoxelSwayConfigState {
             case OFF -> false;
             case AUTO -> !CompatModDetector.hasPhysicsMod();
         };
-    }
-
-    /**
-     * Rebuilds chunk render buffers on the main thread after hanging chain/lantern mode changes,
-     * so the baked block models and voxel pendulums swap cleanly.
-     */
-    private static void requestLevelRendererRefresh() {
-        Minecraft mc;
-        try {
-            mc = Minecraft.getInstance();
-        } catch (Throwable ignored) {
-            return;
-        }
-        if (mc == null) {
-            return;
-        }
-        Runnable task = () -> {
-            try {
-                if (mc.levelRenderer != null) {
-                    mc.levelRenderer.allChanged();
-                }
-            } catch (Throwable ignored) {
-                // Renderer not ready yet; nothing to rebuild.
-            }
-        };
-        try {
-            if (mc.isSameThread()) {
-                task.run();
-            } else {
-                mc.execute(task);
-            }
-        } catch (Throwable ignored) {
-            task.run();
-        }
     }
 }

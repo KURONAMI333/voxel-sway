@@ -9,15 +9,13 @@ import com.kuronami.revox.core.mesh.BakedVoxelMesh;
 import com.kuronami.revox.core.mesh.VoxelMesher;
 import com.kuronami.revox.core.raster.BoxVoxelizer;
 import com.kuronami.revox.core.sim.PendulumSolver;
-import com.kuronami.revox.impl.client.IrisCompat;
 import com.kuronami.revox.impl.client.ReVoxEngine;
-import com.kuronami.revox.impl.client.VoxelMeshSubmitter;
 import com.kuronami.revox.impl.texture.TextureSamplerUtil;
 import com.kuronami.voxelsway.client.VoxelSwayClientRuntime;
+import com.kuronami.voxelsway.client.VoxelSwayClientRuntime.WorldPassBatch;
 import com.kuronami.voxelsway.client.config.VoxelSwayConfigState;
 import com.kuronami.voxelsway.client.pendulum.HangingPendulumDetector.Assembly;
-import com.mojang.blaze3d.vertex.PoseStack;
-import com.mojang.blaze3d.vertex.VertexConsumer;
+import com.kuronami.voxelsway.client.plant.DynamicBlockRegistry;
 import java.util.ArrayList;
 import java.util.Iterator;
 import java.util.List;
@@ -28,12 +26,9 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.renderer.LevelRenderer;
 import net.minecraft.client.renderer.LightTexture;
-import net.minecraft.client.renderer.MultiBufferSource;
-import net.minecraft.client.renderer.RenderType;
 import net.minecraft.core.BlockPos;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.entity.player.Player;
-import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.chunk.ChunkAccess;
@@ -44,9 +39,9 @@ import net.minecraft.world.phys.Vec3;
  * Ceiling-hung chain + lantern pendulum simulation. Chunk sections are scanned with
  * {@link LevelChunkSection#maybeHas} and validated via {@link HangingPendulumDetector}; lanterns
  * are voxelized from vanilla block textures with {@link BoxVoxelizer} and chains as interlocking
- * orthogonal 3D open-link rings inside chunked {@link VoxelField} instances. Distant pendulums in
- * {@link LodTier#STATIC_HOLD} render a cached 0-deg rest mesh so they never vanish before vanilla
- * chunks cull them.
+ * orthogonal 3D open-link rings inside a single shared scratch {@link VoxelField}. Distant
+ * pendulums in {@link LodTier#STATIC_HOLD} render a cached 0-deg rest mesh so they never vanish
+ * before vanilla chunks cull them.
  */
 public final class VoxPendulumService {
 
@@ -58,6 +53,9 @@ public final class VoxPendulumService {
     private static final double LANTERN_HANGER_DROP = 6.0 / 16.0;
     private static final double LANTERN_CAP_OFFSET = 7.0 / 16.0;
     private static final double LANTERN_BODY_OFFSET = 11.5 / 16.0;
+    private static final double EVICT_MARGIN_BLOCKS = 3.0;
+    private static final long EVICT_GRACE_TICKS = 40L;
+    private static final int MAX_EVICTIONS_PER_TICK = 1;
 
     private static final ResourceLocation CHAIN_TEX =
             ResourceLocation.withDefaultNamespace("textures/block/chain.png");
@@ -82,6 +80,7 @@ public final class VoxPendulumService {
         final boolean hasLantern;
         final boolean soulLantern;
         final int instanceHash;
+        final long createdTick;
         final PendulumSolver solver;
         final BakedVoxelMesh[] chainChunks = createMeshArray();
         final BakedVoxelMesh[] chainShadowChunks = createMeshArray();
@@ -91,18 +90,19 @@ public final class VoxPendulumService {
         final BakedVoxelMesh[] staticChainShadowChunks = createMeshArray();
         final BakedVoxelMesh staticLanternMesh = new BakedVoxelMesh();
         final BakedVoxelMesh staticLanternShadow = new BakedVoxelMesh();
-        final VoxelField chainField = new VoxelField();
-        final VoxelField lanternField = new VoxelField();
+        int cachedPackedLight = LightTexture.FULL_BRIGHT;
         boolean meshedOnce;
         boolean staticBuilt;
         boolean useStaticHold;
 
-        Entry(BlockPos topPos, Vec3 pivot, int chainBlocks, boolean hasLantern, boolean soulLantern) {
+        Entry(BlockPos topPos, Vec3 pivot, int chainBlocks, boolean hasLantern,
+              boolean soulLantern, long createdTick) {
             this.topPos = topPos;
             this.pivot = pivot;
             this.chainBlocks = chainBlocks;
             this.hasLantern = hasLantern;
             this.soulLantern = soulLantern;
+            this.createdTick = createdTick;
             this.instanceHash = topPos.hashCode();
             this.solver = new PendulumSolver(Math.max(1, chainBlocks), hasLantern);
         }
@@ -114,11 +114,17 @@ public final class VoxPendulumService {
 
     private static final Map<BlockPos, Entry> PENDULUMS = new ConcurrentHashMap<>();
     private static final Set<BlockPos> DYNAMIC_BLOCKS = ConcurrentHashMap.newKeySet();
+    private static final VoxelField SCRATCH_FIELD = new VoxelField();
     private static final BoxVoxelizer BOX_VOXELIZER = new BoxVoxelizer();
     private static final VoxelMesher VOXEL_MESHER = new VoxelMesher();
-    private static final ChainChunkScratch CHAIN_SCRATCH = new ChainChunkScratch();
+    private static final long[] PREV_BOTTOM_KEYS = new long[16];
+    private static final long[] CURR_BOTTOM_KEYS = new long[16];
+    private static int prevBottomCount;
+    private static int currBottomCount;
+    private static final BlockPos.MutableBlockPos LIGHT_POS = new BlockPos.MutableBlockPos();
     private static int scanCursor;
     private static int lastScanRadius = -1;
+    private static int evictionsThisTick;
 
     private static BakedVoxelMesh[] createMeshArray() {
         BakedVoxelMesh[] arr = new BakedVoxelMesh[MAX_CHAIN_CHUNKS];
@@ -138,6 +144,12 @@ public final class VoxPendulumService {
         lastScanRadius = -1;
     }
 
+    public static void onConfigDisabled(Minecraft mc) {
+        if (!PENDULUMS.isEmpty() || !DYNAMIC_BLOCKS.isEmpty()) {
+            clearWithDirtySections(mc);
+        }
+    }
+
     public static void clearTextures() {
         cachedChainColors = null;
         cachedLanternTex = null;
@@ -149,7 +161,7 @@ public final class VoxPendulumService {
     }
 
     public static boolean isDynamicBlock(BlockPos pos) {
-        return pos != null && DYNAMIC_BLOCKS.contains(pos);
+        return !DYNAMIC_BLOCKS.isEmpty() && pos != null && DYNAMIC_BLOCKS.contains(pos);
     }
 
     public static void tick(Minecraft mc, ClientLevel level, double timeSec, double dt, long simTick) {
@@ -164,6 +176,8 @@ public final class VoxPendulumService {
             return;
         }
 
+        evictionsThisTick = 0;
+
         // 1. Validate existing pendulums, detect assembly changes (F2), and drop VANILLA_FALLBACK.
         List<Entry> rebuiltEntries = null;
         Iterator<Map.Entry<BlockPos, Entry>> it = PENDULUMS.entrySet().iterator();
@@ -177,6 +191,7 @@ public final class VoxPendulumService {
             }
             Assembly asm = HangingPendulumDetector.findAssembly(level, e.topPos);
             if (asm == null) {
+                // Broken or altered into non-pendulum: drop immediately without retiring overlap.
                 it.remove();
                 removeDynamicBlocks(e);
                 markColumnSectionsDirty(mc, e.topPos, e.totalBlocks());
@@ -185,6 +200,7 @@ public final class VoxPendulumService {
             double distSq = distSqToPlayer(e.pivot, mc.player);
             LodTier tier = BudgetManager.classifyLod(distSq, quality, true);
             if (tier == LodTier.VANILLA_FALLBACK) {
+                retireEntry(e);
                 it.remove();
                 removeDynamicBlocks(e);
                 markColumnSectionsDirty(mc, e.topPos, e.totalBlocks());
@@ -195,7 +211,8 @@ public final class VoxPendulumService {
                     || asm.soulLantern() != e.soulLantern) {
                 int oldSpan = e.totalBlocks();
                 removeDynamicBlocks(e);
-                Entry rebuilt = new Entry(e.topPos, e.pivot, asm.chainBlocks(), asm.hasLantern(), asm.soulLantern());
+                Entry rebuilt = new Entry(e.topPos, e.pivot, asm.chainBlocks(),
+                        asm.hasLantern(), asm.soulLantern(), simTick);
                 addDynamicBlocks(rebuilt);
                 markColumnSectionsDirty(mc, e.topPos, Math.max(oldSpan, rebuilt.totalBlocks()));
                 if (rebuiltEntries == null) {
@@ -216,12 +233,19 @@ public final class VoxPendulumService {
             trimToBudget(mc, mc.player, maxPendulums);
         }
 
-        // 3. Distributed rolling chunk scan (2..4 chunks per tick, no isEmpty() full sweep).
-        scanRolling(mc, level, mc.player, quality);
+        // 3. Distributed rolling chunk scan (3 chunks per tick, no isEmpty() full sweep).
+        scanRolling(mc, level, mc.player, quality, simTick);
 
-        // 4. Step physics and update meshes.
+        // 4. Step physics, refresh cached light, and update meshes.
         boolean playerPush = ReVoxEngine.playerPush();
         for (Entry e : PENDULUMS.values()) {
+            if (((simTick + e.instanceHash) & 3L) == 0L || !e.meshedOnce) {
+                int ly = e.hasLantern ? (e.topPos.getY() - e.chainBlocks) : e.topPos.getY();
+                LIGHT_POS.set(e.topPos.getX(), ly, e.topPos.getZ());
+                e.cachedPackedLight = level.hasChunkAt(LIGHT_POS)
+                        ? LevelRenderer.getLightColor(level, LIGHT_POS)
+                        : LightTexture.FULL_BRIGHT;
+            }
             double distSq = distSqToPlayer(e.pivot, mc.player);
             LodTier tier = BudgetManager.classifyLod(distSq, quality, true);
             if (tier == LodTier.VANILLA_FALLBACK) {
@@ -257,6 +281,19 @@ public final class VoxPendulumService {
         }
     }
 
+    private static void retireEntry(Entry e) {
+        BakedVoxelMesh[] cChunks = e.useStaticHold ? e.staticChainChunks : e.chainChunks;
+        BakedVoxelMesh[] cShadows = e.useStaticHold ? e.staticChainShadowChunks : e.chainShadowChunks;
+        DynamicBlockRegistry.retireChunks(cChunks, cShadows, MAX_CHAIN_CHUNKS,
+                e.pivot.x, e.pivot.y, e.pivot.z, e.cachedPackedLight, true);
+        if (e.hasLantern) {
+            BakedVoxelMesh lMesh = e.useStaticHold ? e.staticLanternMesh : e.lanternMesh;
+            BakedVoxelMesh lShadow = e.useStaticHold ? e.staticLanternShadow : e.lanternShadow;
+            DynamicBlockRegistry.retireSingle(lMesh, lShadow,
+                    e.pivot.x, e.pivot.y, e.pivot.z, e.cachedPackedLight, true);
+        }
+    }
+
     private static void clearWithDirtySections(Minecraft mc) {
         List<Entry> prev = new ArrayList<>(PENDULUMS.values());
         PENDULUMS.clear();
@@ -264,6 +301,7 @@ public final class VoxPendulumService {
         scanCursor = 0;
         lastScanRadius = -1;
         for (Entry e : prev) {
+            retireEntry(e);
             markColumnSectionsDirty(mc, e.topPos, e.totalBlocks());
         }
     }
@@ -294,6 +332,7 @@ public final class VoxPendulumService {
         for (int i = Math.max(0, maxPendulums); i < sorted.size(); i++) {
             Entry excess = sorted.get(i);
             if (PENDULUMS.remove(excess.topPos, excess)) {
+                retireEntry(excess);
                 removeDynamicBlocks(excess);
                 markColumnSectionsDirty(mc, excess.topPos, excess.totalBlocks());
             }
@@ -321,7 +360,8 @@ public final class VoxPendulumService {
         e.solver.applyImpulse(vx * 0.08, vz * 0.08);
     }
 
-    private static void scanRolling(Minecraft mc, ClientLevel level, Player player, ReVoxQuality quality) {
+    private static void scanRolling(Minecraft mc, ClientLevel level, Player player,
+                                    ReVoxQuality quality, long simTick) {
         int chunkRadius = Math.min(8, Math.max(3, (int) Math.ceil(quality.cullDist() / 16.0)));
         int side = chunkRadius * 2 + 1;
         int totalChunks = side * side;
@@ -336,13 +376,13 @@ public final class VoxPendulumService {
             int idx = (scanCursor + s) % totalChunks;
             int dcx = (idx / side) - chunkRadius;
             int dcz = (idx % side) - chunkRadius;
-            scanChunk(mc, level, player, quality, pcx + dcx, pcz + dcz);
+            scanChunk(mc, level, player, quality, pcx + dcx, pcz + dcz, simTick);
         }
         scanCursor = (scanCursor + steps) % totalChunks;
     }
 
     private static void scanChunk(Minecraft mc, ClientLevel level, Player player, ReVoxQuality quality,
-                                  int cx, int cz) {
+                                  int cx, int cz, long simTick) {
         ChunkAccess chunk = level.getChunkSource().getChunk(cx, cz, false);
         if (chunk == null) {
             return;
@@ -352,6 +392,7 @@ public final class VoxPendulumService {
         int minY = chunk.getMinBuildHeight();
         LevelChunkSection[] sections = chunk.getSections();
         BlockPos.MutableBlockPos abovePos = new BlockPos.MutableBlockPos();
+        BlockPos.MutableBlockPos checkPos = new BlockPos.MutableBlockPos();
         for (int si = 0; si < sections.length; si++) {
             LevelChunkSection section = sections[si];
             if (section == null || section.hasOnlyAir()) {
@@ -374,11 +415,15 @@ public final class VoxPendulumService {
                             continue;
                         }
                         int wz = baseZ + lz;
+                        checkPos.set(wx, wy, wz);
+                        if (DYNAMIC_BLOCKS.contains(checkPos)) {
+                            continue;
+                        }
                         abovePos.set(wx, wy + 1, wz);
                         if (HangingPendulumDetector.isVerticalChain(level.getBlockState(abovePos))) {
                             continue;
                         }
-                        tryRegisterColumn(mc, level, player, quality, new BlockPos(wx, wy, wz));
+                        tryRegisterColumn(mc, level, player, quality, checkPos.immutable(), simTick);
                     }
                 }
             }
@@ -386,7 +431,7 @@ public final class VoxPendulumService {
     }
 
     private static void tryRegisterColumn(Minecraft mc, ClientLevel level, Player player, ReVoxQuality quality,
-                                          BlockPos topPos) {
+                                          BlockPos topPos, long simTick) {
         if (PENDULUMS.containsKey(topPos)) {
             return;
         }
@@ -405,25 +450,33 @@ public final class VoxPendulumService {
             return;
         }
         if (PENDULUMS.size() >= maxPendulums) {
+            if (evictionsThisTick >= MAX_EVICTIONS_PER_TICK) {
+                return;
+            }
             Entry farthest = null;
             double farthestDistSq = -1.0;
             for (Entry existing : PENDULUMS.values()) {
+                if (simTick - existing.createdTick < EVICT_GRACE_TICKS) {
+                    continue;
+                }
                 double d = distSqToPlayer(existing.pivot, player);
                 if (d > farthestDistSq) {
                     farthestDistSq = d;
                     farthest = existing;
                 }
             }
-            if (farthest == null || farthestDistSq <= distSq) {
+            if (farthest == null || Math.sqrt(farthestDistSq) - Math.sqrt(distSq) < EVICT_MARGIN_BLOCKS) {
                 return;
             }
             if (PENDULUMS.remove(farthest.topPos, farthest)) {
+                evictionsThisTick++;
+                retireEntry(farthest);
                 removeDynamicBlocks(farthest);
                 markColumnSectionsDirty(mc, farthest.topPos, farthest.totalBlocks());
             }
         }
         BlockPos immutableTop = topPos.immutable();
-        Entry entry = new Entry(immutableTop, pivot, asm.chainBlocks(), asm.hasLantern(), asm.soulLantern());
+        Entry entry = new Entry(immutableTop, pivot, asm.chainBlocks(), asm.hasLantern(), asm.soulLantern(), simTick);
         addDynamicBlocks(entry);
         PENDULUMS.put(immutableTop, entry);
         markColumnSectionsDirty(mc, immutableTop, entry.totalBlocks());
@@ -515,14 +568,21 @@ public final class VoxPendulumService {
         int packedMid = VoxelColor.packRgb(chainColors[1] & VoxelColor.RGB_MASK, false);
         int packedLight = VoxelColor.packRgb(chainColors[2] & VoxelColor.RGB_MASK, false);
 
-        CHAIN_SCRATCH.clearPrevBoundary();
+        prevBottomCount = 0;
         for (int c = 0; c < chunkCount; c++) {
             int rStart = (c * ringCount) / chunkCount;
             int rEnd = ((c + 1) * ringCount) / chunkCount;
             if (rStart >= rEnd) {
                 continue;
             }
-            CHAIN_SCRATCH.resetChunk();
+            double sMin = rStart * pitch;
+            double sMax = (rEnd - 1) * pitch + ringLen;
+            int originVx = fastFloor(Math.min(0.5 + dx * sMin, 0.5 + dx * sMax)) - 3;
+            int originVy = fastFloor(Math.min(dy * sMin, dy * sMax)) - 3;
+            int originVz = fastFloor(Math.min(0.5 + dz * sMin, 0.5 + dz * sMax)) - 3;
+            SCRATCH_FIELD.reset(originVx, originVy, originVz);
+
+            currBottomCount = 0;
             for (int r = rStart; r < rEnd; r++) {
                 double s0 = r * pitch;
                 double s1 = s0 + ringLen;
@@ -531,37 +591,40 @@ public final class VoxPendulumService {
                 double py = xPlane ? ax1 : az1;
                 double pz = xPlane ? ax2 : az2;
                 boolean isLastFreeRing = !e.hasLantern && (r == ringCount - 1);
-                rasterizeChainRing(CHAIN_SCRATCH, dx, dy, dz, px, py, pz, s0, s1,
-                        isLastFreeRing, packedDark, packedMid, packedLight);
+                boolean checkPrevBoundary = (c > 0 && r == rStart && prevBottomCount > 0);
+                boolean recordNextBoundary = (c + 1 < chunkCount && r == rEnd - 1);
+                rasterizeChainRing(SCRATCH_FIELD, dx, dy, dz, px, py, pz, s0, s1,
+                        isLastFreeRing, checkPrevBoundary, recordNextBoundary,
+                        packedDark, packedMid, packedLight);
             }
-            CHAIN_SCRATCH.flushToField(e.chainField);
-            if (!e.chainField.isEmpty()) {
-                VOXEL_MESHER.meshWithShadow(e.chainField, chainOutChunks[c], chainShadowChunks[c]);
+            if (!SCRATCH_FIELD.isEmpty()) {
+                VOXEL_MESHER.meshWithShadow(SCRATCH_FIELD, chainOutChunks[c], chainShadowChunks[c]);
             }
-            CHAIN_SCRATCH.saveBoundaryFromChunk();
+            prevBottomCount = currBottomCount;
+            System.arraycopy(CURR_BOTTOM_KEYS, 0, PREV_BOTTOM_KEYS, 0, currBottomCount);
         }
     }
 
-    private static void rasterizeChainRing(ChainChunkScratch scratch,
+    private static void rasterizeChainRing(VoxelField field,
                                            double dx, double dy, double dz,
                                            double px, double py, double pz,
-                                           double s0, double s1, boolean isLastFreeRing,
+                                           double s0, double s1,
+                                           boolean isLastFreeRing,
+                                           boolean checkPrevBoundary,
+                                           boolean recordNextBoundary,
                                            int packedDark, int packedMid, int packedLight) {
         double topS = s0 + 0.5;
         double botS = Math.max(topS + 0.5, s1 - 0.5);
 
-        // Top and bottom 1-voxel bars spanning u in [-1, +1] so the ring connects cleanly at center
-        // and closes neatly at the free bottom end.
         for (double u = -1.0; u <= 1.0 + 1e-6; u += RING_STEP_VX) {
             int colorTop = Math.abs(u) < 0.35 ? packedDark : packedMid;
             int colorBot = isLastFreeRing
                     ? (Math.abs(u) < 0.35 ? packedLight : packedMid)
                     : (Math.abs(u) < 0.35 ? packedDark : packedMid);
-            plotRingPoint(scratch, dx, dy, dz, px, py, pz, u, topS, colorTop);
-            plotRingPoint(scratch, dx, dy, dz, px, py, pz, u, botS, colorBot);
+            plotRingPoint(field, dx, dy, dz, px, py, pz, u, topS, colorTop, checkPrevBoundary, false);
+            plotRingPoint(field, dx, dy, dz, px, py, pz, u, botS, colorBot, false, recordNextBoundary);
         }
 
-        // Left (-1) and right (+1) side struts along the ring height, keeping the center hollow.
         double hollowMin = topS + 0.65;
         double hollowMax = botS - 0.65;
         for (double s = topS; s <= botS + 1e-6; s += RING_STEP_VX) {
@@ -574,128 +637,77 @@ public final class VoxPendulumService {
             }
             int sideL = inHollow ? packedLight : packedMid;
             int sideR = inHollow ? packedMid : packedDark;
-            plotSidePoint(scratch, dx, dy, dz, px, py, pz, -1.0, s, sideL, inHollow, cX, cY, cZ);
-            plotSidePoint(scratch, dx, dy, dz, px, py, pz, 1.0, s, sideR, inHollow, cX, cY, cZ);
+            plotSidePoint(field, dx, dy, dz, px, py, pz, -1.0, s, sideL, inHollow, cX, cY, cZ, checkPrevBoundary);
+            plotSidePoint(field, dx, dy, dz, px, py, pz, 1.0, s, sideR, inHollow, cX, cY, cZ, checkPrevBoundary);
         }
     }
 
-    private static void plotRingPoint(ChainChunkScratch scratch,
-                                      double dx, double dy, double dz,
-                                      double px, double py, double pz,
-                                      double u, double s, int packedColor) {
-        int vx = fastFloor(0.5 + dx * s + px * u);
-        int vy = fastFloor(dy * s + py * u);
-        int vz = fastFloor(0.5 + dz * s + pz * u);
-        scratch.add(vx, vy, vz, packedColor);
-    }
-
-    private static void plotSidePoint(ChainChunkScratch scratch,
+    private static void plotRingPoint(VoxelField field,
                                       double dx, double dy, double dz,
                                       double px, double py, double pz,
                                       double u, double s, int packedColor,
-                                      boolean checkHollow, int cX, int cY, int cZ) {
+                                      boolean checkPrevBoundary, boolean recordNextBoundary) {
+        int vx = fastFloor(0.5 + dx * s + px * u);
+        int vy = fastFloor(dy * s + py * u);
+        int vz = fastFloor(0.5 + dz * s + pz * u);
+        if (checkPrevBoundary && inPrevBoundary(vx, vy, vz)) {
+            return;
+        }
+        field.setWorldVoxel(vx, vy, vz, packedColor);
+        if (recordNextBoundary) {
+            recordBoundaryKey(vx, vy, vz);
+        }
+    }
+
+    private static void plotSidePoint(VoxelField field,
+                                      double dx, double dy, double dz,
+                                      double px, double py, double pz,
+                                      double u, double s, int packedColor,
+                                      boolean checkHollow, int cX, int cY, int cZ,
+                                      boolean checkPrevBoundary) {
         int vx = fastFloor(0.5 + dx * s + px * u);
         int vy = fastFloor(dy * s + py * u);
         int vz = fastFloor(0.5 + dz * s + pz * u);
         if (checkHollow && vx == cX && vy == cY && vz == cZ) {
             return;
         }
-        scratch.add(vx, vy, vz, packedColor);
+        if (checkPrevBoundary && inPrevBoundary(vx, vy, vz)) {
+            return;
+        }
+        field.setWorldVoxel(vx, vy, vz, packedColor);
+    }
+
+    private static boolean inPrevBoundary(int x, int y, int z) {
+        long key = packCoordKey(x, y, z);
+        for (int i = 0; i < prevBottomCount; i++) {
+            if (PREV_BOTTOM_KEYS[i] == key) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static void recordBoundaryKey(int x, int y, int z) {
+        long key = packCoordKey(x, y, z);
+        for (int i = 0; i < currBottomCount; i++) {
+            if (CURR_BOTTOM_KEYS[i] == key) {
+                return;
+            }
+        }
+        if (currBottomCount < CURR_BOTTOM_KEYS.length) {
+            CURR_BOTTOM_KEYS[currBottomCount++] = key;
+        }
+    }
+
+    private static long packCoordKey(int x, int y, int z) {
+        return (((long) (x + 1_048_576) & 0x1FFFFFL) << 42)
+                | (((long) (y + 1_048_576) & 0x1FFFFFL) << 21)
+                | ((long) (z + 1_048_576) & 0x1FFFFFL);
     }
 
     private static int fastFloor(double v) {
         int i = (int) v;
         return v < i ? i - 1 : i;
-    }
-
-    private static final class ChainChunkScratch {
-        private static final int CAP = 512;
-        final int[] vx = new int[CAP];
-        final int[] vy = new int[CAP];
-        final int[] vz = new int[CAP];
-        final int[] color = new int[CAP];
-        int count;
-
-        final long[] prevBoundaryKeys = new long[64];
-        int prevBoundaryCount;
-
-        void clearPrevBoundary() {
-            prevBoundaryCount = 0;
-        }
-
-        void resetChunk() {
-            count = 0;
-        }
-
-        void add(int x, int y, int z, int packedColor) {
-            long key = packCoordKey(x, y, z);
-            for (int i = 0; i < prevBoundaryCount; i++) {
-                if (prevBoundaryKeys[i] == key) {
-                    return;
-                }
-            }
-            for (int i = count - 1; i >= 0; i--) {
-                if (vx[i] == x && vy[i] == y && vz[i] == z) {
-                    color[i] = packedColor;
-                    return;
-                }
-            }
-            if (count >= CAP) {
-                return;
-            }
-            vx[count] = x;
-            vy[count] = y;
-            vz[count] = z;
-            color[count] = packedColor;
-            count++;
-        }
-
-        void flushToField(VoxelField field) {
-            if (count == 0) {
-                field.reset(0, 0, 0);
-                return;
-            }
-            int minX = Integer.MAX_VALUE, minY = Integer.MAX_VALUE, minZ = Integer.MAX_VALUE;
-            int maxX = Integer.MIN_VALUE, maxY = Integer.MIN_VALUE, maxZ = Integer.MIN_VALUE;
-            for (int i = 0; i < count; i++) {
-                int x = vx[i];
-                int y = vy[i];
-                int z = vz[i];
-                if (x < minX) minX = x;
-                if (y < minY) minY = y;
-                if (z < minZ) minZ = z;
-                if (x > maxX) maxX = x;
-                if (y > maxY) maxY = y;
-                if (z > maxZ) maxZ = z;
-            }
-            int spanX = maxX - minX + 1;
-            int spanY = maxY - minY + 1;
-            int spanZ = maxZ - minZ + 1;
-            int padX = spanX < VoxelField.SIZE ? (VoxelField.SIZE - spanX) / 2 : 0;
-            int padY = spanY < VoxelField.SIZE ? (VoxelField.SIZE - spanY) / 2 : 0;
-            int padZ = spanZ < VoxelField.SIZE ? (VoxelField.SIZE - spanZ) / 2 : 0;
-            field.reset(minX - padX, minY - padY, minZ - padZ);
-            for (int i = 0; i < count; i++) {
-                field.setWorldVoxel(vx[i], vy[i], vz[i], color[i]);
-            }
-        }
-
-        void saveBoundaryFromChunk() {
-            prevBoundaryCount = 0;
-            int keep = Math.min(prevBoundaryKeys.length, count);
-            int start = count - keep;
-            for (int i = 0; i < keep; i++) {
-                int idx = start + i;
-                prevBoundaryKeys[i] = packCoordKey(vx[idx], vy[idx], vz[idx]);
-            }
-            prevBoundaryCount = keep;
-        }
-
-        private static long packCoordKey(int x, int y, int z) {
-            return (((long) (x + 1_048_576) & 0x1FFFFFL) << 42)
-                    | (((long) (y + 1_048_576) & 0x1FFFFFL) << 21)
-                    | ((long) (z + 1_048_576) & 0x1FFFFFL);
-        }
     }
 
     private static void buildLanternMesh(Entry e, double[] dir, double tiltX, double tiltZ,
@@ -710,16 +722,13 @@ public final class VoxPendulumService {
         double cy = dir[1] * capDist;
         double cz = dir[2] * capDist;
 
-        // BoxVoxelizer applies R = Rz(tiltZRad) * Rx(tiltXRad), where Rx(+a) tilts -Y toward -Z
-        // and Rz(+b) tilts -Y toward +X; passing (-tiltZ, tiltX) aligns with PendulumSolver dir.
         double boxTiltX = -tiltZ;
         double boxTiltZ = tiltX;
-        VoxelField field = e.lanternField;
-        BOX_VOXELIZER.rasterizeBox(field, bx, by, bz, boxTiltX, boxTiltZ, 0.0,
+        BOX_VOXELIZER.rasterizeBox(SCRATCH_FIELD, bx, by, bz, boxTiltX, boxTiltZ, 0.0,
                 6, 7, 6, tex.bodySide16, tex.bodyTop16, true);
-        BOX_VOXELIZER.paintBox(field, cx, cy, cz, boxTiltX, boxTiltZ, 0.0,
+        BOX_VOXELIZER.paintBox(SCRATCH_FIELD, cx, cy, cz, boxTiltX, boxTiltZ, 0.0,
                 4, 2, 4, tex.capSide16, tex.capTop16, false);
-        VOXEL_MESHER.meshWithShadow(field, lanternOut, lanternShadowOut);
+        VOXEL_MESHER.meshWithShadow(SCRATCH_FIELD, lanternOut, lanternShadowOut);
     }
 
     private static int[] getChainColors() {
@@ -786,7 +795,6 @@ public final class VoxPendulumService {
             int[] capFallback = fillSolid16x16(soul ? 0xFF284A56 : 0xFF404A5C);
             return new LanternTextures(bodyFallback, capFallback, capFallback, capFallback);
         }
-        // Vanilla lantern/soul_lantern textures are animated vertical strips (16 x 48), frame 0 is top 16x16.
         int frameSize = pb.width();
         int[] bodySide = resampleRect16x16(pb, frameSize, 0, 2, 6, 9);
         int[] bodyTop = resampleRect16x16(pb, frameSize, 0, 9, 6, 15);
@@ -825,87 +833,34 @@ public final class VoxPendulumService {
         return out;
     }
 
-    /**
-     * Renders every active pendulum batch-submitted at {@code levelPoseStack.last()} and flushes
-     * {@code RenderType.entitySolid(WHITE_16X16)} when any geometry was drawn.
-     */
-    public static void render(PoseStack levelPoseStack, MultiBufferSource bufferSource,
-                              ClientLevel level, Vec3 camPos) {
-        if (levelPoseStack == null || bufferSource == null || level == null || camPos == null
-                || !VoxelSwayConfigState.isHangingChainsAndLanternsActive()
-                || PENDULUMS.isEmpty()) {
+    public static void render(WorldPassBatch batch) {
+        if (!VoxelSwayConfigState.isHangingChainsAndLanternsActive()
+                || PENDULUMS.isEmpty() || !batch.hasBudget()) {
             return;
         }
-        PoseStack.Pose pose = levelPoseStack.last();
-        RenderType rt = RenderType.entitySolid(VoxelMeshSubmitter.WHITE_16X16);
-        VertexConsumer vc = null;
-        boolean shadowPass = IrisCompat.isRenderingShadowPass();
-        boolean isNether = level.dimension() == Level.NETHER;
-        BlockPos.MutableBlockPos lightPos = new BlockPos.MutableBlockPos();
-        boolean drewAny = false;
-
+        double maxDistSq = batch.shadowPass ? (48.0 * 48.0) : (128.0 * 128.0);
         for (Entry e : PENDULUMS.values()) {
-            BakedVoxelMesh[] cChunks = e.useStaticHold
-                    ? (shadowPass ? e.staticChainShadowChunks : e.staticChainChunks)
-                    : (shadowPass ? e.chainShadowChunks : e.chainChunks);
-            boolean hasChain = false;
-            for (int i = 0; i < MAX_CHAIN_CHUNKS; i++) {
-                if (cChunks[i] != null && cChunks[i].quadCount() > 0) {
-                    hasChain = true;
-                    break;
-                }
+            if (!batch.hasBudget()) {
+                break;
             }
-            BakedVoxelMesh lMesh = e.hasLantern
-                    ? (e.useStaticHold
-                            ? (shadowPass ? e.staticLanternShadow : e.staticLanternMesh)
-                            : (shadowPass ? e.lanternShadow : e.lanternMesh))
-                    : null;
-            boolean hasLant = lMesh != null && lMesh.quadCount() > 0;
-            if (!hasChain && !hasLant) {
+            float offX = (float) (e.pivot.x - batch.camPos.x);
+            float offY = (float) (e.pivot.y - batch.camPos.y);
+            float offZ = (float) (e.pivot.z - batch.camPos.z);
+            if (!batch.isVisible(offX, offY, offZ, maxDistSq)) {
                 continue;
             }
-            float offX = (float) (e.pivot.x - camPos.x);
-            float offY = (float) (e.pivot.y - camPos.y);
-            float offZ = (float) (e.pivot.z - camPos.z);
-            int packedLight;
-            if (shadowPass) {
-                packedLight = LightTexture.FULL_BRIGHT;
-            } else {
-                int ly = e.hasLantern ? (e.topPos.getY() - e.chainBlocks) : e.topPos.getY();
-                lightPos.set(e.topPos.getX(), ly, e.topPos.getZ());
-                packedLight = level.hasChunkAt(lightPos)
-                        ? LevelRenderer.getLightColor(level, lightPos)
-                        : LightTexture.FULL_BRIGHT;
+            BakedVoxelMesh[] cChunks = e.useStaticHold
+                    ? (batch.shadowPass ? e.staticChainShadowChunks : e.staticChainChunks)
+                    : (batch.shadowPass ? e.chainShadowChunks : e.chainChunks);
+            for (int i = 0; i < MAX_CHAIN_CHUNKS; i++) {
+                batch.submit(cChunks[i], e.cachedPackedLight, offX, offY, offZ);
             }
-            if (vc == null) {
-                vc = bufferSource.getBuffer(rt);
+            if (e.hasLantern) {
+                BakedVoxelMesh lMesh = e.useStaticHold
+                        ? (batch.shadowPass ? e.staticLanternShadow : e.staticLanternMesh)
+                        : (batch.shadowPass ? e.lanternShadow : e.lanternMesh);
+                batch.submit(lMesh, e.cachedPackedLight, offX, offY, offZ);
             }
-            if (hasChain) {
-                for (int i = 0; i < MAX_CHAIN_CHUNKS; i++) {
-                    BakedVoxelMesh cMesh = cChunks[i];
-                    if (cMesh == null || cMesh.quadCount() <= 0) {
-                        continue;
-                    }
-                    if (shadowPass) {
-                        VoxelMeshSubmitter.submitShadow(cMesh, pose, vc, packedLight, offX, offY, offZ);
-                    } else {
-                        VoxelMeshSubmitter.submit(cMesh, pose, vc, packedLight, false, isNether, offX, offY, offZ);
-                    }
-                    drewAny = true;
-                }
-            }
-            if (hasLant) {
-                if (shadowPass) {
-                    VoxelMeshSubmitter.submitShadow(lMesh, pose, vc, packedLight, offX, offY, offZ);
-                } else {
-                    VoxelMeshSubmitter.submit(lMesh, pose, vc, packedLight, false, isNether, offX, offY, offZ);
-                }
-                drewAny = true;
-            }
-        }
-
-        if (drewAny && bufferSource instanceof MultiBufferSource.BufferSource bs) {
-            bs.endBatch(rt);
         }
     }
 }

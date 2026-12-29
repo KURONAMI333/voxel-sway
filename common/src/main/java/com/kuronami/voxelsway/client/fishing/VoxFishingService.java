@@ -211,9 +211,7 @@ public final class VoxFishingService {
             clamped[k] = relX;
             clamped[k + 1] = finalRelY;
             clamped[k + 2] = relZ;
-            if (Math.abs(relX - pts[k]) > 1e-9
-                    || Math.abs(finalRelY - pts[k + 1]) > 1e-9
-                    || Math.abs(relZ - pts[k + 2]) > 1e-9) {
+            if (Math.abs(clampedWy - wy) > 1e-6) {
                 anyModified = true;
             }
         }
