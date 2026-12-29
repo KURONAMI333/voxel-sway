@@ -1,0 +1,1 @@
+Bring vanilla banners, leashes, hanging chains, lanterns, and capes to life with realtime 1/16 voxel wind physics powered by ReVox.

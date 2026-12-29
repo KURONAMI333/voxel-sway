@@ -12,6 +12,7 @@ GAP_LOG.md
 branding/gate0/
 branding/GATE0_OBSERVATION.md
 branding/CAMPAIGN_LEDGER.md
+branding/__pycache__/
 *.log
 *.hprof
 hs_err_pid*.log
