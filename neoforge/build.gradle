@@ -1,0 +1,54 @@
+plugins {
+    id 'multiloader-loader'
+    id 'net.neoforged.moddev'
+    id 'idea'
+}
+
+base {
+    archivesName = "${mod_id}-${mod_version}+neoforge-${minecraft_version}"
+}
+
+repositories {
+    maven {
+        name = 'ReVoxLocal'
+        url = uri(rootProject.file('../mod-208-revox/maven'))
+    }
+}
+
+neoForge {
+    version = project.neo_version
+
+    parchment {
+        mappingsVersion = project.parchment_mappings_version
+        minecraftVersion = project.parchment_minecraft_version
+    }
+
+    runs {
+        client {
+            client()
+        }
+        server {
+            server()
+            programArgument '--nogui'
+        }
+    }
+
+    mods {
+        "${mod_id}" {
+            sourceSet(sourceSets.main)
+        }
+    }
+}
+
+dependencies {
+    implementation "com.kuronami.revox:revox-neoforge-1.21.1:${revox_version}"
+    compileOnly 'org.spongepowered:mixin:0.8.5'
+}
+
+tasks.named('jar', Jar) {
+    archiveFileName.set("${mod_id}-${mod_version}+neoforge-${minecraft_version}.jar")
+}
+
+tasks.withType(JavaCompile).configureEach {
+    options.encoding = 'UTF-8'
+}

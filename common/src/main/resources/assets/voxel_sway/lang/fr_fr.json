@@ -1,0 +1,20 @@
+{
+  "voxel_sway.configuration.title": "Paramètres Voxel Sway",
+  "voxel_sway.configuration.section.voxel_sway.client.toml": "Voxel Sway",
+  "voxel_sway.configuration.section.voxel_sway.client.toml.title": "Fonctionnalités Voxel Sway",
+  "voxel_sway.configuration.banners": "Bannières Vanilla",
+  "voxel_sway.configuration.banners.tooltip": "Revoxélise les bannières sur pied et murales avec le vent et la poussée des entités (AUTO cède à Physics Mod / Banner Physics).",
+  "voxel_sway.configuration.captainHeadBanners": "Bannières des capitaines de raid",
+  "voxel_sway.configuration.captainHeadBanners.tooltip": "Revoxélise les bannières portées sur la tête des capitaines de raid et créatures afin qu’elles flottent en mouvement.",
+  "voxel_sway.configuration.leashes": "Laisses",
+  "voxel_sway.configuration.leashes.tooltip": "Revoxélise les laisses d’entités en cordes tressées alignées sur le monde au 1/16 avec fléchissement et balancement au vent (AUTO cède à Physics Mod).",
+  "voxel_sway.configuration.thirdPersonFishingLine": "Ligne de pêche à la 3e personne",
+  "voxel_sway.configuration.thirdPersonFishingLine.tooltip": "Revoxélise les lignes de pêche en vue à la troisième personne et pour les autres joueurs (la 1re personne reste Vanilla).",
+  "voxel_sway.configuration.hangingChainsAndLanterns": "Chaînes et lanternes suspendues",
+  "voxel_sway.configuration.hangingChainsAndLanterns.tooltip": "Fait osciller les chaînes verticales libres et lanternes suspendues au vent et au frôlement du joueur. Les lanternes au sol et colonnes fixes restent Vanilla.",
+  "voxel_sway.configuration.playerCapes": "Capes des joueurs",
+  "voxel_sway.configuration.playerCapes.tooltip": "Revoxélise les capes des joueurs en voxels du monde au 1/16 (AUTO cède à WaveyCapes / Physics Mod / Cloth Cloaks).",
+  "voxel_sway.toggle.auto": "Auto",
+  "voxel_sway.toggle.force_on": "Forcer activé",
+  "voxel_sway.toggle.off": "Désactivé"
+}

@@ -1,0 +1,20 @@
+{
+  "voxel_sway.configuration.title": "Configurações do Voxel Sway",
+  "voxel_sway.configuration.section.voxel_sway.client.toml": "Voxel Sway",
+  "voxel_sway.configuration.section.voxel_sway.client.toml.title": "Recursos do Voxel Sway",
+  "voxel_sway.configuration.banners": "Estandartes Vanilla",
+  "voxel_sway.configuration.banners.tooltip": "Revoxeliza estandartes de pé e de parede com vento e empurrão de entidades (AUTO cede para Physics Mod / Banner Physics).",
+  "voxel_sway.configuration.captainHeadBanners": "Estandartes de Capitão de Invasão",
+  "voxel_sway.configuration.captainHeadBanners.tooltip": "Revoxeliza estandartes usados na cabeça de capitães de invasão e criaturas para que esvoacem ao se mover.",
+  "voxel_sway.configuration.leashes": "Laços",
+  "voxel_sway.configuration.leashes.tooltip": "Revoxeliza laços de entidades em cordas trançadas alinhadas ao mundo em 1/16 com curvatura e balanço ao vento (AUTO cede para Physics Mod).",
+  "voxel_sway.configuration.thirdPersonFishingLine": "Linha de Pesca em 3ª Pessoa",
+  "voxel_sway.configuration.thirdPersonFishingLine.tooltip": "Revoxeliza linhas de pesca na visão em terceira pessoa e para outros jogadores (primeira pessoa permanece Vanilla).",
+  "voxel_sway.configuration.hangingChainsAndLanterns": "Correntes e Lanternas Penduradas",
+  "voxel_sway.configuration.hangingChainsAndLanterns.tooltip": "Balança correntes verticais livres e lanternas penduradas ao vento e ao toque do jogador. Lanternas no chão e colunas fixas permanecem Vanilla.",
+  "voxel_sway.configuration.playerCapes": "Capas de Jogadores",
+  "voxel_sway.configuration.playerCapes.tooltip": "Revoxeliza capas de jogadores em voxels do mundo em 1/16 (AUTO cede para WaveyCapes / Physics Mod / Cloth Cloaks).",
+  "voxel_sway.toggle.auto": "Automático",
+  "voxel_sway.toggle.force_on": "Forçar Ligado",
+  "voxel_sway.toggle.off": "Desligado"
+}

@@ -1,0 +1,20 @@
+{
+  "voxel_sway.configuration.title": "Voxel Sway 설정",
+  "voxel_sway.configuration.section.voxel_sway.client.toml": "Voxel Sway",
+  "voxel_sway.configuration.section.voxel_sway.client.toml.title": "Voxel Sway 기능 설정",
+  "voxel_sway.configuration.banners": "바닐라 현수막",
+  "voxel_sway.configuration.banners.tooltip": "서 있는 현수막과 벽걸이 현수막을 재복셀화하여 바람과 엔티티 밀기에 흔들리게 합니다 (자동은 Physics Mod / Banner Physics에 양보합니다).",
+  "voxel_sway.configuration.captainHeadBanners": "습격 대장 머리 현수막",
+  "voxel_sway.configuration.captainHeadBanners.tooltip": "습격 대장과 몹의 머리에 착용한 현수막을 재복셀화하여 이동할 때 펄럭이게 합니다.",
+  "voxel_sway.configuration.leashes": "끈",
+  "voxel_sway.configuration.leashes.tooltip": "엔티티 끈을 1/16 월드 정렬 꼬임 밧줄로 재복셀화하여 처짐과 바람 흔들림을 더합니다 (자동은 Physics Mod에 양보합니다).",
+  "voxel_sway.configuration.thirdPersonFishingLine": "3인칭 낚싯줄",
+  "voxel_sway.configuration.thirdPersonFishingLine.tooltip": "3인칭 시점과 다른 플레이어의 낚싯줄을 재복셀화합니다 (1인칭 시점은 바닐라로 유지).",
+  "voxel_sway.configuration.hangingChainsAndLanterns": "매달린 사슬과 랜턴",
+  "voxel_sway.configuration.hangingChainsAndLanterns.tooltip": "자유롭게 매달린 수직 사슬과 랜턴이 바람과 플레이어 접촉에 흔들립니다. 바닥 랜턴과 고정된 기둥은 바닐라로 유지됩니다.",
+  "voxel_sway.configuration.playerCapes": "플레이어 망토",
+  "voxel_sway.configuration.playerCapes.tooltip": "플레이어 망토를 1/16 월드 복셀로 재복셀화합니다 (자동은 WaveyCapes / Physics Mod / Cloth Cloaks에 양보합니다).",
+  "voxel_sway.toggle.auto": "자동",
+  "voxel_sway.toggle.force_on": "강제 켜기",
+  "voxel_sway.toggle.off": "끄기"
+}

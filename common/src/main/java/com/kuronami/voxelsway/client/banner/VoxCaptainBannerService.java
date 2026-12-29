@@ -1,0 +1,142 @@
+package com.kuronami.voxelsway.client.banner;
+
+import com.kuronami.revox.core.budget.BudgetManager;
+import com.kuronami.revox.core.budget.BudgetManager.LodTier;
+import com.kuronami.revox.core.grid.VoxelField;
+import com.kuronami.revox.core.mesh.BakedVoxelMesh;
+import com.kuronami.revox.core.mesh.VoxelMesher;
+import com.kuronami.revox.core.raster.QuadVoxelizer;
+import com.kuronami.revox.core.sim.ClothSolver;
+import com.kuronami.revox.core.sim.SimInput;
+import com.kuronami.revox.impl.client.ReVoxEngine;
+import com.kuronami.voxelsway.client.VoxelSwayClientRuntime;
+import com.kuronami.voxelsway.client.config.VoxelSwayConfigState;
+import java.util.Iterator;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.multiplayer.ClientLevel;
+import net.minecraft.core.component.DataComponents;
+import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.EquipmentSlot;
+import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.item.BannerItem;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.level.block.entity.BannerPatternLayers;
+import net.minecraft.world.phys.Vec3;
+
+/**
+ * Cloth simulation for banners worn in the head slot of living entities (such as raid captains).
+ * Simulated in entity-relative coordinates so running entities trail their banner in the wind.
+ */
+public final class VoxCaptainBannerService {
+
+    private static final class Entry {
+        final ClothSolver cloth = ClothSolver.forBanner();
+        final VoxelField field = new VoxelField();
+        final BakedVoxelMesh colorMesh = new BakedVoxelMesh();
+        final BakedVoxelMesh shadowMesh = new BakedVoxelMesh();
+        final SimInput in = new SimInput();
+        boolean simulatedOnce;
+        long lastTick;
+        int[] pattern = new int[0];
+        int patternW;
+        int patternH;
+
+        void syncPattern(BannerItem bannerItem, ItemStack stack) {
+            BannerPatternLayers patterns = stack.getOrDefault(DataComponents.BANNER_PATTERNS, BannerPatternLayers.EMPTY);
+            BannerColorCache.Entry ce = BannerColorCache.getOrBuild(bannerItem.getColor(), patterns);
+            this.pattern = ce.forMode(0);
+            this.patternW = ce.widthForMode(0);
+            this.patternH = ce.heightForMode(0);
+        }
+
+        void simulate(LivingEntity entity, ClientLevel level, double timeSec, double dt, LodTier tier) {
+            if (pattern == null || pattern.length == 0 || patternW <= 0 || patternH <= 0) {
+                return;
+            }
+            float step = (float) (tier == LodTier.HIGH_DETAIL ? dt * 2.0 : dt * 4.0);
+            if (step > 0.1f) {
+                step = 0.1f;
+            }
+            double ex = entity.getX();
+            double ey = entity.getY() + entity.getBbHeight();
+            double ez = entity.getZ();
+
+            Vec3 delta = entity.getDeltaMovement();
+            double vx = Math.abs(delta.x) > 1e-4 || Math.abs(delta.z) > 1e-4 ? delta.x : (ex - entity.xo);
+            double vz = Math.abs(delta.x) > 1e-4 || Math.abs(delta.z) > 1e-4 ? delta.z : (ez - entity.zo);
+
+            in.blockX = 0;
+            in.blockY = 0;
+            in.blockZ = 0;
+            in.rotDeg = 0.0f;
+            in.isWall = false;
+            in.timeSec = timeSec;
+            in.dt = step;
+            in.clearPlayer();
+            VoxelSwayClientRuntime.fillEnvironment(level, ex, ey, ez, timeSec, in);
+            in.windX -= (float) (vx * 16.0);
+            in.windZ -= (float) (vz * 16.0);
+
+            cloth.step(in);
+            QUAD_VOXELIZER.rasterize(cloth, pattern, patternW, patternH, field, false, 0.0f, false);
+            VOXEL_MESHER.meshWithShadow(field, colorMesh, shadowMesh);
+            simulatedOnce = true;
+        }
+    }
+
+    private static final Map<Integer, Entry> CAPTAINS = new ConcurrentHashMap<>();
+    private static final QuadVoxelizer QUAD_VOXELIZER = new QuadVoxelizer();
+    private static final VoxelMesher VOXEL_MESHER = new VoxelMesher();
+
+    private VoxCaptainBannerService() {
+    }
+
+    public static void clear() {
+        CAPTAINS.clear();
+    }
+
+    public static void tick(Minecraft mc, ClientLevel level, double timeSec, double dt, long simTick) {
+        if (!VoxelSwayConfigState.isCaptainHeadBannersActive()) {
+            CAPTAINS.clear();
+            return;
+        }
+        for (Entity entity : level.entitiesForRendering()) {
+            if (!(entity instanceof LivingEntity living)) {
+                continue;
+            }
+            ItemStack head = living.getItemBySlot(EquipmentSlot.HEAD);
+            if (!(head.getItem() instanceof BannerItem bannerItem)) {
+                continue;
+            }
+            double distSq = mc.player != null ? living.distanceToSqr(mc.player) : 0.0;
+            LodTier tier = BudgetManager.classifyLod(distSq, ReVoxEngine.qualityPreset(), false);
+            if (tier == LodTier.VANILLA_FALLBACK) {
+                continue;
+            }
+            int id = living.getId();
+            Entry e = CAPTAINS.computeIfAbsent(id, k -> new Entry());
+            e.lastTick = simTick;
+            if (e.simulatedOnce && !BudgetManager.shouldSimulateThisTick(simTick, id, tier)) {
+                continue;
+            }
+            e.syncPattern(bannerItem, head);
+            e.simulate(living, level, timeSec, dt, tier);
+        }
+        Iterator<Map.Entry<Integer, Entry>> it = CAPTAINS.entrySet().iterator();
+        while (it.hasNext()) {
+            if (it.next().getValue().lastTick != simTick) {
+                it.remove();
+            }
+        }
+    }
+
+    public static BakedVoxelMesh getReadyMesh(int entityId, boolean shadow) {
+        Entry e = CAPTAINS.get(entityId);
+        if (e == null || !e.simulatedOnce) {
+            return null;
+        }
+        return shadow ? e.shadowMesh : e.colorMesh;
+    }
+}

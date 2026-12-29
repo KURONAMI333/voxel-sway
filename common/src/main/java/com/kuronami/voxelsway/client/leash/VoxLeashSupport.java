@@ -1,0 +1,115 @@
+package com.kuronami.voxelsway.client.leash;
+
+import com.kuronami.revox.core.mesh.BakedVoxelMesh;
+import com.kuronami.revox.core.raster.LineVoxelizer;
+import com.kuronami.revox.core.sim.RopeSolver;
+import com.kuronami.voxelsway.client.VoxelSwayClientRuntime;
+import com.kuronami.voxelsway.client.config.VoxelSwayConfigState;
+import java.util.Iterator;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.multiplayer.ClientLevel;
+import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.Leashable;
+import net.minecraft.world.phys.Vec3;
+
+/**
+ * Voxelized entity leashes: a 16-node {@link RopeSolver} runs during the client tick for each
+ * leash pair within 48 blocks, and the result is rasterized with {@link LineVoxelizer}.
+ */
+public final class VoxLeashSupport {
+
+    public static final int NODE_COUNT = 16;
+    public static final double MAX_DISTANCE = 48.0;
+    private static final double SLACK_FACTOR = 1.08;
+    private static final int[] COLORS = { 0xFF80664D, 0xFF594736 };
+    private static final int PATTERN_REPEAT = 2;
+
+    private static final class Entry {
+        final RopeSolver solver = new RopeSolver(NODE_COUNT);
+        final BakedVoxelMesh colorMesh = new BakedVoxelMesh();
+        final BakedVoxelMesh shadowMesh = new BakedVoxelMesh();
+        boolean meshedOnce;
+        long lastTick;
+    }
+
+    private static final Map<Long, Entry> LEASHES = new ConcurrentHashMap<>();
+    private static final LineVoxelizer LINE_VOXELIZER = new LineVoxelizer();
+
+    private VoxLeashSupport() {
+    }
+
+    private static long key(Entity holder, Entity entity) {
+        return ((long) holder.getId() << 32) ^ (entity.getId() & 0xFFFFFFFFL);
+    }
+
+    public static void clear() {
+        LEASHES.clear();
+    }
+
+    public static void tick(Minecraft mc, ClientLevel level, double timeSec, double dt, long simTick) {
+        if (!VoxelSwayConfigState.isLeashesActive()) {
+            LEASHES.clear();
+            return;
+        }
+        for (Entity entity : level.entitiesForRendering()) {
+            if (!(entity instanceof Leashable leashable)) {
+                continue;
+            }
+            Entity holder = leashable.getLeashHolder();
+            if (holder == null || holder == entity) {
+                continue;
+            }
+            double d0 = (double) (entity.getPreciseBodyRotation(1.0f) * (float) (Math.PI / 180.0)) + (Math.PI / 2);
+            Vec3 offset = entity.getLeashOffset(1.0f);
+            double d1 = Math.cos(d0) * offset.z + Math.sin(d0) * offset.x;
+            double d2 = Math.sin(d0) * offset.z - Math.cos(d0) * offset.x;
+            double x0 = entity.getX() + d1;
+            double y0 = entity.getY() + offset.y;
+            double z0 = entity.getZ() + d2;
+            Vec3 hold = holder.getRopeHoldPosition(1.0f);
+            double x1 = hold.x;
+            double y1 = hold.y;
+            double z1 = hold.z;
+            double dx = x1 - x0;
+            double dy = y1 - y0;
+            double dz = z1 - z0;
+            if (dx * dx + dy * dy + dz * dz > MAX_DISTANCE * MAX_DISTANCE) {
+                continue;
+            }
+            long k = key(holder, entity);
+            Entry e = LEASHES.computeIfAbsent(k, ignored -> new Entry());
+            float[] wind = VoxelSwayClientRuntime.sampleWind(level,
+                    (x0 + x1) * 0.5, (y0 + y1) * 0.5, (z0 + z1) * 0.5, timeSec);
+            e.solver.step(x0, y0, z0, x1, y1, z1, wind[0], wind[1], wind[2], timeSec, dt, SLACK_FACTOR);
+            if (!e.meshedOnce || e.solver.wasStableChanged()) {
+                LINE_VOXELIZER.meshPolyline(e.solver.positions(), NODE_COUNT, COLORS, PATTERN_REPEAT,
+                        e.colorMesh, e.shadowMesh);
+                e.meshedOnce = true;
+            }
+            e.lastTick = simTick;
+        }
+        Iterator<Map.Entry<Long, Entry>> it = LEASHES.entrySet().iterator();
+        while (it.hasNext()) {
+            if (it.next().getValue().lastTick != simTick) {
+                it.remove();
+            }
+        }
+    }
+
+    public static BakedVoxelMesh getReadyMesh(Entity holder, Entity entity) {
+        return getReadyMesh(holder, entity, false);
+    }
+
+    public static BakedVoxelMesh getReadyMesh(Entity holder, Entity entity, boolean shadow) {
+        if (holder == null || entity == null) {
+            return null;
+        }
+        Entry e = LEASHES.get(key(holder, entity));
+        if (e == null || !e.meshedOnce) {
+            return null;
+        }
+        return shadow ? e.shadowMesh : e.colorMesh;
+    }
+}

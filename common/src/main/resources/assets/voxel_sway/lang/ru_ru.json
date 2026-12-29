@@ -1,0 +1,20 @@
+{
+  "voxel_sway.configuration.title": "Настройки Voxel Sway",
+  "voxel_sway.configuration.section.voxel_sway.client.toml": "Voxel Sway",
+  "voxel_sway.configuration.section.voxel_sway.client.toml.title": "Функции Voxel Sway",
+  "voxel_sway.configuration.banners": "Ванильные флаги",
+  "voxel_sway.configuration.banners.tooltip": "Ревокселизует стоячие и настенные флаги с ветром и толчками сущностей (Авто уступает Physics Mod / Banner Physics).",
+  "voxel_sway.configuration.captainHeadBanners": "Флаги на головах капитанов рейда",
+  "voxel_sway.configuration.captainHeadBanners.tooltip": "Ревокселизует флаги на головах капитанов рейда и мобов, чтобы они развевались при движении.",
+  "voxel_sway.configuration.leashes": "Поводки",
+  "voxel_sway.configuration.leashes.tooltip": "Ревокселизует поводки сущностей в плетёные верёвки 1/16, выровненные по миру, с провисанием и колыханием на ветру (Авто уступает Physics Mod).",
+  "voxel_sway.configuration.thirdPersonFishingLine": "Леска от третьего лица",
+  "voxel_sway.configuration.thirdPersonFishingLine.tooltip": "Ревокселизует лески удочек в виде от третьего лица и у других игроков (от первого лица остаётся ванильной).",
+  "voxel_sway.configuration.hangingChainsAndLanterns": "Подвесные цепи и фонари",
+  "voxel_sway.configuration.hangingChainsAndLanterns.tooltip": "Раскачивает свободно висящие вертикальные цепи и подвесные фонари на ветру и при касании игроком. Напольные фонари и закреплённые колонны остаются ванильными.",
+  "voxel_sway.configuration.playerCapes": "Плащи игроков",
+  "voxel_sway.configuration.playerCapes.tooltip": "Ревокселизует плащи игроков в мировых вокселях 1/16 (Авто уступает WaveyCapes / Physics Mod / Cloth Cloaks).",
+  "voxel_sway.toggle.auto": "Авто",
+  "voxel_sway.toggle.force_on": "Принудительно вкл.",
+  "voxel_sway.toggle.off": "Выкл."
+}

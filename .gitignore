@@ -1,0 +1,17 @@
+.gradle/
+build/
+run/
+runs/
+out/
+.idea/
+*.iml
+.vscode/
+.DS_Store
+_handoff/
+GAP_LOG.md
+branding/gate0/
+branding/GATE0_OBSERVATION.md
+branding/CAMPAIGN_LEDGER.md
+*.log
+*.hprof
+hs_err_pid*.log

@@ -1,0 +1,20 @@
+{
+  "voxel_sway.configuration.title": "Voxel Sway Settings",
+  "voxel_sway.configuration.section.voxel_sway.client.toml": "Voxel Sway",
+  "voxel_sway.configuration.section.voxel_sway.client.toml.title": "Voxel Sway Features",
+  "voxel_sway.configuration.banners": "Vanilla Banners",
+  "voxel_sway.configuration.banners.tooltip": "Re-voxelize standing and wall banners with wind and entity push (AUTO yields to Physics Mod / Banner Physics).",
+  "voxel_sway.configuration.captainHeadBanners": "Raid Captain Head Banners",
+  "voxel_sway.configuration.captainHeadBanners.tooltip": "Re-voxelize banners worn on raid captains' and mobs' heads so they flutter while moving.",
+  "voxel_sway.configuration.leashes": "Leashes",
+  "voxel_sway.configuration.leashes.tooltip": "Re-voxelize entity leashes into 1/16 world-aligned braided ropes with sag and wind sway (AUTO yields to Physics Mod).",
+  "voxel_sway.configuration.thirdPersonFishingLine": "Third-Person Fishing Line",
+  "voxel_sway.configuration.thirdPersonFishingLine.tooltip": "Re-voxelize fishing lines in third-person view and for other players (first-person stays vanilla).",
+  "voxel_sway.configuration.hangingChainsAndLanterns": "Hanging Chains & Lanterns",
+  "voxel_sway.configuration.hangingChainsAndLanterns.tooltip": "Swing free-hanging vertical chains and hanging lanterns in the wind and on player brush. Floor lanterns and fixed columns stay vanilla.",
+  "voxel_sway.configuration.playerCapes": "Player Capes",
+  "voxel_sway.configuration.playerCapes.tooltip": "Re-voxelize player capes in 1/16 world voxels (AUTO yields to WaveyCapes / Physics Mod / Cloth Cloaks).",
+  "voxel_sway.toggle.auto": "Auto",
+  "voxel_sway.toggle.force_on": "Force On",
+  "voxel_sway.toggle.off": "Off"
+}
