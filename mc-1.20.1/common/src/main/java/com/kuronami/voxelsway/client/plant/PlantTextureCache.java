@@ -199,14 +199,17 @@ public final class PlantTextureCache {
         int b = tinted & 0xFF;
         boolean emissive = detectGlowBerry && r > 180 && g > 125 && b < 110;
         if (brightenFoliage && !emissive) {
-            r = clamp255((r * 295) >> 8);
-            g = clamp255((g * 295) >> 8);
-            b = clamp255((b * 295) >> 8);
+            // Subtle 1.04x lift to balance directional face shade without over-brightening top faces.
+            r = clamp255((r * 266) >> 8);
+            g = clamp255((g * 266) >> 8);
+            b = clamp255((b * 266) >> 8);
         }
+        // Fine 16-step rounding (max +-8/ch, preserving whites >= 244) avoids olive hue drift
+        // on dark grass while still allowing VoxelMesher greedy merges.
         if (!emissive) {
-            r = r >= 240 ? 255 : Math.min(255, (r & 0xE0) + 16);
-            g = g >= 240 ? 255 : Math.min(255, (g & 0xE0) + 16);
-            b = b >= 240 ? 255 : Math.min(255, (b & 0xE0) + 16);
+            r = r >= 244 ? 255 : Math.min(255, (r + 8) & 0xF0);
+            g = g >= 244 ? 255 : Math.min(255, (g + 8) & 0xF0);
+            b = b >= 244 ? 255 : Math.min(255, (b + 8) & 0xF0);
         }
         return VoxelColor.pack(r, g, b, emissive);
     }
@@ -416,7 +419,7 @@ public final class PlantTextureCache {
 
             int row = ty * 16;
             for (int tx = 0; tx < 16; tx++) {
-                int packed = packPlantColor(tex16[row + tx], tintRgb, false, true);
+                int packed = packPlantColor(tex16[row + tx], tintRgb, false, false);
                 if (packed == VoxelColor.EMPTY) {
                     continue;
                 }
@@ -488,7 +491,7 @@ public final class PlantTextureCache {
 
             int row = ty * 16;
             for (int tx = 0; tx < 16; tx++) {
-                int packed = packPlantColor(tex16[row + tx], tintRgb, false, true);
+                int packed = packPlantColor(tex16[row + tx], tintRgb, false, false);
                 if (packed == VoxelColor.EMPTY) {
                     continue;
                 }

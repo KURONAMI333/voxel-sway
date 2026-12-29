@@ -303,9 +303,9 @@ public final class VoxUnderwaterPlantService {
 
     private static int maxEntriesFor(ReVoxQuality quality) {
         return switch (quality) {
-            case LOW -> 32;
-            case STANDARD -> 64;
-            case HIGH -> 96;
+            case LOW -> 24;
+            case STANDARD -> 40;
+            case HIGH -> 64;
             case OFF -> 0;
         };
     }
@@ -651,16 +651,13 @@ public final class VoxUnderwaterPlantService {
     public static void render(WorldPassBatch batch) {
         // Submerged kelp/seagrass skips Iris shadow pass to keep frame-time lean.
         if (batch.shadowPass || !VoxelSwayConfigState.isUnderwaterPlantsActive()
-                || ENTRIES.isEmpty() || !batch.hasServiceBudget()) {
+                || ENTRIES.isEmpty()) {
             return;
         }
-        double maxDistSq = 22.0 * 22.0;
+        double maxDistSq = 24.0 * 24.0;
         for (Entry e : ENTRIES.values()) {
             if (!e.meshedOnce) {
                 continue;
-            }
-            if (!batch.hasServiceBudget()) {
-                break;
             }
             float offX = (float) (e.bottomPos.getX() + e.visualOffset.x - batch.camPos.x);
             float offY = (float) (e.bottomPos.getY() + e.visualOffset.y - batch.camPos.y);

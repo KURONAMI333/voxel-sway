@@ -321,28 +321,29 @@ public final class VoxelSwayClientRuntime {
         batch.begin(levelPoseStack, bufferSource, rt, level, camPos,
                 lookX, lookY, lookZ, cullBehind, shadowPass, isNether);
 
-        // Player-adjacent foliage renders first with its own dedicated reservation so distant
-        // pendulums or vines can never starve plants at the player's feet.
-        batch.beginService(20_000, 0);
+        // Main pass never drops promoted dynamic blocks via quad budget (caps are enforced at
+        // promotion time so hidden static blocks can never turn into invisible holes).
+        batch.beginService(Integer.MAX_VALUE, 0);
         VoxFoliagePartingService.render(batch);
 
-        batch.beginService(6_000, 0);
+        batch.beginService(Integer.MAX_VALUE, 0);
         VoxCobwebService.render(batch);
 
-        batch.beginService(20_000, 10_000);
+        batch.beginService(Integer.MAX_VALUE, 10_000);
         VoxPendulumService.render(batch);
 
-        batch.beginService(18_000, 8_000);
+        batch.beginService(Integer.MAX_VALUE, 8_000);
         VoxHangingPlantService.render(batch);
 
-        batch.beginService(16_000, 0);
+        batch.beginService(Integer.MAX_VALUE, 0);
         VoxUnderwaterPlantService.render(batch);
 
-        batch.beginService(10_000, 4_000);
+        batch.beginService(Integer.MAX_VALUE, 4_000);
         DynamicBlockRegistry.renderRetiring(batch);
 
         batch.flush();
         VoxFoliagePartingService.renderRestingCutouts(levelPoseStack, bufferSource, camPos, shadowPass);
+        VoxCobwebService.renderCameraInsideCutouts(levelPoseStack, bufferSource, camPos, shadowPass);
     }
 
     public static void onResourceReload() {

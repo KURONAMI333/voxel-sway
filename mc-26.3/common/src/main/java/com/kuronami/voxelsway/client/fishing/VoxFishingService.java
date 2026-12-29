@@ -1,13 +1,12 @@
 package com.kuronami.voxelsway.client.fishing;
 
-import com.kuronami.revox.core.mesh.BakedVoxelMesh;
-import com.kuronami.revox.core.raster.LineVoxelizer;
 import com.kuronami.revox.core.sim.RopeSolver;
 import com.kuronami.revox.impl.client.ReVoxEngine;
 import com.kuronami.voxelsway.client.VoxelSwayClientRuntime;
 import com.kuronami.voxelsway.client.config.VoxelSwayConfigState;
 import com.kuronami.voxelsway.client.leash.VoxLeashSupport;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Comparator;
 import java.util.Iterator;
 import java.util.List;
@@ -32,7 +31,8 @@ import net.minecraft.world.phys.shapes.VoxelShape;
 /**
  * Third-person fishing line rope simulation. The line between the bobber and the rod hand is
  * simulated with {@link RopeSolver} in bobber-relative coordinates during the client tick and
- * rasterized with {@link LineVoxelizer}; first-person lines keep the vanilla strip.
+ * rendered as a slim 3D filament by {@link VoxFishingHookRenderer}; first-person lines keep the
+ * vanilla strip.
  */
 public final class VoxFishingService {
 
@@ -45,17 +45,11 @@ public final class VoxFishingService {
     private static final double SAG_CHORD_RATIO = 0.06;
     private static final double MIN_ENDPOINT_CLEARANCE = 0.04;
     private static final double MAX_UPWARD_ARC = 0.15;
-    private static final int[] COLORS = { 0xFF1E1E1E, 0xFF282828 };
-    private static final int PATTERN_REPEAT = 2;
 
     private static final class Entry {
         final RopeSolver solver = new RopeSolver(NODE_COUNT);
-        final BakedVoxelMesh colorMesh = new BakedVoxelMesh();
-        final BakedVoxelMesh shadowMesh = new BakedVoxelMesh();
         final double[] clamped = new double[NODE_COUNT * 3];
-        final double[] lastMeshed = new double[NODE_COUNT * 3];
-        boolean lastAnyClamped;
-        boolean meshedOnce;
+        volatile double[] renderPoints;
         long lastTick;
     }
 
@@ -63,7 +57,6 @@ public final class VoxFishingService {
     }
 
     private static final Map<Integer, Entry> LINES = new ConcurrentHashMap<>();
-    private static final LineVoxelizer LINE_VOXELIZER = new LineVoxelizer();
 
     private VoxFishingService() {
     }
@@ -142,18 +135,11 @@ public final class VoxFishingService {
             e.solver.step(0.0, 0.0, 0.0,
                     endX, endY, endZ,
                     wind[0], wind[1], wind[2], timeSec, dt, SLACK_FACTOR);
-            boolean anyClamped = shapeAndClampFishingLine(level,
+            shapeAndClampFishingLine(level,
                     c.bobber().x, c.bobber().y, c.bobber().z,
                     endX, endY, endZ,
                     e.solver.positions(), e.clamped);
-            boolean clampChanged = hasClampChanged(anyClamped, e.lastAnyClamped, e.clamped, e.lastMeshed);
-            if (!e.meshedOnce || e.solver.wasStableChanged() || clampChanged) {
-                LINE_VOXELIZER.meshPolyline(e.clamped, NODE_COUNT, COLORS, PATTERN_REPEAT,
-                        e.colorMesh, e.shadowMesh);
-                System.arraycopy(e.clamped, 0, e.lastMeshed, 0, NODE_COUNT * 3);
-                e.lastAnyClamped = anyClamped;
-                e.meshedOnce = true;
-            }
+            e.renderPoints = Arrays.copyOf(e.clamped, NODE_COUNT * 3);
             e.lastTick = simTick;
         }
         Iterator<Map.Entry<Integer, Entry>> it = LINES.entrySet().iterator();
@@ -237,34 +223,8 @@ public final class VoxFishingService {
         return clampedWy;
     }
 
-    private static boolean hasClampChanged(boolean anyClamped, boolean lastAnyClamped,
-                                           double[] clamped, double[] lastMeshed) {
-        if (anyClamped != lastAnyClamped) {
-            return true;
-        }
-        if (!anyClamped) {
-            return false;
-        }
-        for (int i = 1; i < NODE_COUNT - 1; i++) {
-            int k = i * 3;
-            if (Math.abs(clamped[k] - lastMeshed[k]) > 1e-4
-                    || Math.abs(clamped[k + 1] - lastMeshed[k + 1]) > 1e-4
-                    || Math.abs(clamped[k + 2] - lastMeshed[k + 2]) > 1e-4) {
-                return true;
-            }
-        }
-        return false;
-    }
-
-    public static BakedVoxelMesh getReadyMesh(int hookEntityId) {
-        return getReadyMesh(hookEntityId, false);
-    }
-
-    public static BakedVoxelMesh getReadyMesh(int hookEntityId, boolean shadow) {
+    public static double[] getReadyPoints(int hookEntityId) {
         Entry e = LINES.get(hookEntityId);
-        if (e == null || !e.meshedOnce) {
-            return null;
-        }
-        return shadow ? e.shadowMesh : e.colorMesh;
+        return e != null ? e.renderPoints : null;
     }
 }

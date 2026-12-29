@@ -8,6 +8,8 @@ import com.kuronami.revox.impl.client.ReVoxEngine;
 import com.kuronami.voxelsway.client.VoxelSwayClientRuntime;
 import com.kuronami.voxelsway.client.VoxelSwayClientRuntime.WorldPassBatch;
 import com.kuronami.voxelsway.client.config.VoxelSwayConfigState;
+import com.mojang.blaze3d.vertex.PoseStack;
+import com.mojang.blaze3d.vertex.VertexConsumer;
 import java.util.ArrayList;
 import java.util.Iterator;
 import java.util.List;
@@ -18,13 +20,18 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.renderer.LevelRenderer;
 import net.minecraft.client.renderer.LightTexture;
+import net.minecraft.client.renderer.MultiBufferSource;
+import net.minecraft.client.renderer.RenderType;
+import net.minecraft.client.renderer.texture.OverlayTexture;
 import net.minecraft.core.BlockPos;
+import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.chunk.ChunkAccess;
 import net.minecraft.world.level.chunk.LevelChunkSection;
+import net.minecraft.world.phys.Vec3;
 
 /**
  * Simulates and renders {@code Blocks.COBWEB} as a 4-corner-pinned membrane that trembles lightly
@@ -47,6 +54,10 @@ public final class VoxCobwebService {
     private static final long EVICT_GRACE_TICKS = 40L;
     private static final int MAX_EVICTIONS_PER_TICK = 1;
     private static final int ENTITY_POOL_CAP = 32;
+    private static final float CROSS_MIN = 0.05f;
+    private static final float CROSS_MAX = 0.95f;
+    private static final ResourceLocation TEX_COBWEB =
+            ResourceLocation.withDefaultNamespace("textures/block/cobweb.png");
 
     private static final class EntitySample {
         double x, y, z, vx, vy, vz;
@@ -412,27 +423,94 @@ public final class VoxCobwebService {
         }
     }
 
+    private static boolean isCameraInsideCobweb(float offX, float offY, float offZ) {
+        return Math.abs(offX + 0.5f) < 0.72f
+                && Math.abs(offY + 0.5f) < 0.72f
+                && Math.abs(offZ + 0.5f) < 0.72f;
+    }
+
     public static void render(WorldPassBatch batch) {
         if (batch.shadowPass || !VoxelSwayConfigState.isCobwebsActive()
-                || ENTRIES.isEmpty() || !batch.hasServiceBudget()) {
+                || ENTRIES.isEmpty()) {
             return;
         }
-        double maxDistSq = 22.0 * 22.0;
+        double maxDistSq = 24.0 * 24.0;
         for (Entry e : ENTRIES.values()) {
             if (!e.meshedOnce) {
                 continue;
             }
-            if (!batch.hasServiceBudget()) {
-                break;
-            }
             float offX = (float) (e.pos.getX() - batch.camPos.x);
             float offY = (float) (e.pos.getY() - batch.camPos.y);
             float offZ = (float) (e.pos.getZ() - batch.camPos.z);
+            if (isCameraInsideCobweb(offX, offY, offZ)) {
+                continue;
+            }
             if (!batch.isVisible(offX + 0.5f, offY + 0.5f, offZ + 0.5f, 1.2f, maxDistSq)) {
                 continue;
             }
             batch.submitRotated45(e.colorMesh, e.cachedPackedLight, offX, offY, offZ);
         }
+    }
+
+    /**
+     * Renders any cobweb block containing the camera eye as a paper-thin vanilla cross cutout so
+     * stepping inside a cobweb never fills the view with thick 1/16 voxel blocks.
+     */
+    public static void renderCameraInsideCutouts(PoseStack levelPoseStack, MultiBufferSource bufferSource,
+                                                 Vec3 camPos, boolean shadowPass) {
+        if (shadowPass || levelPoseStack == null || bufferSource == null || camPos == null
+                || !VoxelSwayConfigState.isCobwebsActive() || ENTRIES.isEmpty()) {
+            return;
+        }
+        VertexConsumer vc = null;
+        RenderType rt = null;
+        PoseStack.Pose pose = levelPoseStack.last();
+        for (Entry e : ENTRIES.values()) {
+            float offX = (float) (e.pos.getX() - camPos.x);
+            float offY = (float) (e.pos.getY() - camPos.y);
+            float offZ = (float) (e.pos.getZ() - camPos.z);
+            if (!isCameraInsideCobweb(offX, offY, offZ)) {
+                continue;
+            }
+            if (vc == null) {
+                rt = RenderType.entityCutout(TEX_COBWEB);
+                vc = bufferSource.getBuffer(rt);
+            }
+            float x0 = offX + CROSS_MIN;
+            float x1 = offX + CROSS_MAX;
+            float z0 = offZ + CROSS_MIN;
+            float z1 = offZ + CROSS_MAX;
+            float y0 = offY;
+            float y1 = offY + 1.0f;
+            emitCutoutQuad(vc, pose, x0, y0, z0, x1, y1, z1, e.cachedPackedLight);
+            emitCutoutQuad(vc, pose, x0, y0, z1, x1, y1, z0, e.cachedPackedLight);
+        }
+        if (vc != null && bufferSource instanceof MultiBufferSource.BufferSource bs) {
+            bs.endBatch(rt);
+        }
+    }
+
+    private static void emitCutoutQuad(VertexConsumer vc, PoseStack.Pose pose,
+                                       float x0, float y0, float z0,
+                                       float x1, float y1, float z1,
+                                       int packedLight) {
+        vc.addVertex(pose, x0, y0, z0).setColor(255, 255, 255, 255).setUv(0.0f, 1.0f)
+                .setOverlay(OverlayTexture.NO_OVERLAY).setLight(packedLight).setNormal(pose, 0.0f, 1.0f, 0.0f);
+        vc.addVertex(pose, x0, y1, z0).setColor(255, 255, 255, 255).setUv(0.0f, 0.0f)
+                .setOverlay(OverlayTexture.NO_OVERLAY).setLight(packedLight).setNormal(pose, 0.0f, 1.0f, 0.0f);
+        vc.addVertex(pose, x1, y1, z1).setColor(255, 255, 255, 255).setUv(1.0f, 0.0f)
+                .setOverlay(OverlayTexture.NO_OVERLAY).setLight(packedLight).setNormal(pose, 0.0f, 1.0f, 0.0f);
+        vc.addVertex(pose, x1, y0, z1).setColor(255, 255, 255, 255).setUv(1.0f, 1.0f)
+                .setOverlay(OverlayTexture.NO_OVERLAY).setLight(packedLight).setNormal(pose, 0.0f, 1.0f, 0.0f);
+
+        vc.addVertex(pose, x1, y0, z1).setColor(255, 255, 255, 255).setUv(1.0f, 1.0f)
+                .setOverlay(OverlayTexture.NO_OVERLAY).setLight(packedLight).setNormal(pose, 0.0f, 1.0f, 0.0f);
+        vc.addVertex(pose, x1, y1, z1).setColor(255, 255, 255, 255).setUv(1.0f, 0.0f)
+                .setOverlay(OverlayTexture.NO_OVERLAY).setLight(packedLight).setNormal(pose, 0.0f, 1.0f, 0.0f);
+        vc.addVertex(pose, x0, y1, z0).setColor(255, 255, 255, 255).setUv(0.0f, 0.0f)
+                .setOverlay(OverlayTexture.NO_OVERLAY).setLight(packedLight).setNormal(pose, 0.0f, 1.0f, 0.0f);
+        vc.addVertex(pose, x0, y0, z0).setColor(255, 255, 255, 255).setUv(0.0f, 1.0f)
+                .setOverlay(OverlayTexture.NO_OVERLAY).setLight(packedLight).setNormal(pose, 0.0f, 1.0f, 0.0f);
     }
 
     private static double distSqToPlayer(BlockPos pos, Player player) {

@@ -60,13 +60,14 @@ public final class VoxFoliagePartingService {
     private static final double SCAN_STRIDE_SQ = SCAN_STRIDE * SCAN_STRIDE;
     private static final int Y_PROMOTE_SPAN = 3;
     private static final int Y_DEMOTE_SPAN = 5;
-    private static final double PARTING_RADIUS = 2.2;
-    private static final double WAKE_RADIUS = 2.4;
+    private static final double PARTING_RADIUS = 1.75;
+    private static final double WAKE_RADIUS = 1.85;
     private static final double PARTING_RADIUS_SQ = PARTING_RADIUS * PARTING_RADIUS;
     private static final double WAKE_RADIUS_SQ = WAKE_RADIUS * WAKE_RADIUS;
     private static final double MAX_TILT = 0.68;
-    private static final double SPRING_STIFFNESS = 28.0;
-    private static final double SPRING_DAMPING = 6.5;
+    private static final double SPRING_STIFFNESS = 34.0;
+    private static final double SPRING_DAMPING = 7.4;
+    private static final double WAKE_TILT_EPSILON = 0.025;
     private static final double REST_EPSILON = 0.01;
     private static final double REMESH_STEP_SQ = (0.65 / 16.0) * (0.65 / 16.0);
     private static final int MAX_REST_CACHE_SIZE = 64;
@@ -398,7 +399,8 @@ public final class VoxFoliagePartingService {
                 targetZ += pushZ * falloff;
             }
 
-            if (e.resting && !entityNear) {
+            boolean hasPush = Math.abs(targetX) > WAKE_TILT_EPSILON || Math.abs(targetZ) > WAKE_TILT_EPSILON;
+            if (e.resting && !hasPush) {
                 continue;
             }
 
@@ -409,7 +411,7 @@ public final class VoxFoliagePartingService {
                 targetZ *= sc;
             }
 
-            if (entityNear || Math.abs(targetX) > 1e-4 || Math.abs(targetZ) > 1e-4) {
+            if (hasPush) {
                 e.resting = false;
             }
 
@@ -427,7 +429,7 @@ public final class VoxFoliagePartingService {
                 e.tiltZ *= sc;
             }
 
-            if (!entityNear
+            if (!hasPush
                     && Math.abs(e.tiltX) < REST_EPSILON && Math.abs(e.tiltZ) < REST_EPSILON
                     && Math.abs(e.velX) < REST_EPSILON && Math.abs(e.velZ) < REST_EPSILON) {
                 e.tiltX = 0.0;
@@ -778,17 +780,25 @@ public final class VoxFoliagePartingService {
         }
     }
 
+    private static boolean isCameraInsidePlant(float offX, float offY, float offZ, boolean isTall) {
+        float height = isTall ? 2.0f : 1.0f;
+        return Math.abs(offX + 0.5f) < 0.65f
+                && Math.abs(offZ + 0.5f) < 0.65f
+                && offY < 0.30f
+                && (offY + height) > -0.30f;
+    }
+
     /**
      * Submits actively parting 1/16 voxel foliage (and resting sunflowers) into the shared solid
-     * voxel batch. Untouched resting plants render via {@link #renderRestingCutouts} in 2-4 quads.
+     * voxel batch. Untouched resting plants (and any plant containing the camera lens) render via
+     * {@link #renderRestingCutouts} in 2-4 quads so F5 cameras are never obstructed by thick cubes.
      */
     public static void render(WorldPassBatch batch) {
         if (batch.shadowPass || !VoxelSwayConfigState.isFoliagePartingActive()
                 || ENTRIES.isEmpty()) {
             return;
         }
-        double maxDistSq = 10.0 * 10.0;
-        double guaranteedSq = 4.4 * 4.4;
+        double maxDistSq = 12.0 * 12.0;
         for (Entry e : ENTRIES.values()) {
             BakedVoxelMesh mesh;
             if (!e.resting && e.activeMeshedOnce) {
@@ -804,21 +814,15 @@ public final class VoxFoliagePartingService {
             float offX = (float) (e.basePos.getX() + e.visualOffset.x - batch.camPos.x);
             float offY = (float) (e.basePos.getY() + e.visualOffset.y - batch.camPos.y);
             float offZ = (float) (e.basePos.getZ() + e.visualOffset.z - batch.camPos.z);
+            if (isCameraInsidePlant(offX, offY, offZ, e.isTall)) {
+                continue;
+            }
             float midY = e.isTall ? 1.0f : 0.5f;
             float radius = e.isTall ? 1.5f : 1.0f;
             if (!batch.isVisible(offX + 0.5f, offY + midY, offZ + 0.5f, radius, maxDistSq)) {
                 continue;
             }
-            double distSq = (double) offX * offX + (double) offY * offY + (double) offZ * offZ;
-            if (distSq <= guaranteedSq) {
-                batch.submitForce(mesh, e.cachedPackedLight, offX, offY, offZ, e.rotate45);
-            } else if (batch.hasServiceBudget()) {
-                if (e.rotate45) {
-                    batch.submitRotated45(mesh, e.cachedPackedLight, offX, offY, offZ);
-                } else {
-                    batch.submit(mesh, e.cachedPackedLight, offX, offY, offZ);
-                }
-            }
+            batch.submitForce(mesh, e.cachedPackedLight, offX, offY, offZ, e.rotate45);
         }
     }
 
@@ -842,13 +846,16 @@ public final class VoxFoliagePartingService {
 
         if (active) {
             for (Entry e : ENTRIES.values()) {
-                if ((!e.resting && e.activeMeshedOnce) || e.isSunflower) {
-                    continue;
-                }
                 float offX = (float) (e.basePos.getX() + e.visualOffset.x - camPos.x);
                 float offY = (float) (e.basePos.getY() + e.visualOffset.y - camPos.y);
                 float offZ = (float) (e.basePos.getZ() + e.visualOffset.z - camPos.z);
-                if (offX * offX + offY * offY + offZ * offZ > 12.0f * 12.0f) {
+                boolean camInside = isCameraInsidePlant(offX, offY, offZ, e.isTall);
+                boolean renderedAsVoxel = ((!e.resting && e.activeMeshedOnce) || (e.isSunflower && e.sunflowerRest != null))
+                        && !camInside;
+                if (renderedAsVoxel) {
+                    continue;
+                }
+                if (offX * offX + offY * offY + offZ * offZ > 14.0f * 14.0f) {
                     continue;
                 }
                 poolIdx = enqueueCutout(poolIdx, e.lowerTex, offX, offY, offZ,
