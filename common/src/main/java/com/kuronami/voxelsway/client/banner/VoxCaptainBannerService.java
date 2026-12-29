@@ -23,7 +23,6 @@ import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.item.BannerItem;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.block.entity.BannerPatternLayers;
-import net.minecraft.world.phys.Vec3;
 
 /**
  * Cloth simulation for banners worn in the head slot of living entities (such as raid captains).
@@ -32,7 +31,7 @@ import net.minecraft.world.phys.Vec3;
 public final class VoxCaptainBannerService {
 
     private static final class Entry {
-        final ClothSolver cloth = ClothSolver.forBanner();
+        final ClothSolver cloth = new ClothSolver(8, 14, 20.0 / 24.0, 40.0 / 24.0);
         final VoxelField field = new VoxelField();
         final BakedVoxelMesh colorMesh = new BakedVoxelMesh();
         final BakedVoxelMesh shadowMesh = new BakedVoxelMesh();
@@ -63,9 +62,9 @@ public final class VoxCaptainBannerService {
             double ey = entity.getY() + entity.getBbHeight();
             double ez = entity.getZ();
 
-            Vec3 delta = entity.getDeltaMovement();
-            double vx = Math.abs(delta.x) > 1e-4 || Math.abs(delta.z) > 1e-4 ? delta.x : (ex - entity.xo);
-            double vz = Math.abs(delta.x) > 1e-4 || Math.abs(delta.z) > 1e-4 ? delta.z : (ez - entity.zo);
+            double vxBps = (ex - entity.xo) * 20.0;
+            double vyBps = (ey - (entity.yo + entity.getBbHeight())) * 20.0;
+            double vzBps = (ez - entity.zo) * 20.0;
 
             in.blockX = 0;
             in.blockY = 0;
@@ -76,10 +75,8 @@ public final class VoxCaptainBannerService {
             in.dt = step;
             in.clearPlayer();
             VoxelSwayClientRuntime.fillEnvironment(level, ex, ey, ez, timeSec, in);
-            in.windX -= (float) (vx * 16.0);
-            in.windZ -= (float) (vz * 16.0);
 
-            cloth.step(in);
+            cloth.stepCape(in, 0.0, 0.0, 0.0, entity.yHeadRot, 0.0f, vxBps, vyBps, vzBps);
             QUAD_VOXELIZER.rasterize(cloth, pattern, patternW, patternH, field, false, 0.0f, false);
             VOXEL_MESHER.meshWithShadow(field, colorMesh, shadowMesh);
             simulatedOnce = true;

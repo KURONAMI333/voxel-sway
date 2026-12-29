@@ -16,6 +16,7 @@ import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.entity.projectile.FishingHook;
 import net.minecraft.world.level.Level;
+import net.minecraft.world.phys.Vec3;
 
 /**
  * Fishing bobber renderer replacing the vanilla renderer through the loader renderer registry.
@@ -63,13 +64,16 @@ public final class VoxFishingHookRenderer extends FishingHookRenderer {
         poseStack.popPose();
         poseStack.popPose();
 
-        // Voxel line in world space (identity pose; submitWorldMesh applies the camera offset).
+        // Voxel line anchored at the interpolated bobber position (identity pose).
+        Vec3 anchor = hook.getPosition(partialTick).add(0.0, 0.25, 0.0);
         PoseStack identity = new PoseStack();
         if (shadowPass) {
-            VoxelSwayClientRuntime.submitWorldShadow(mesh, identity.last(), bufferSource, packedLight);
+            VoxelSwayClientRuntime.submitAnchoredShadow(mesh, identity.last(), bufferSource, packedLight,
+                    anchor.x, anchor.y, anchor.z);
         } else {
             boolean isNether = hook.level().dimension() == Level.NETHER;
-            VoxelSwayClientRuntime.submitWorldMesh(mesh, identity.last(), bufferSource, packedLight, isNether);
+            VoxelSwayClientRuntime.submitAnchoredMesh(mesh, identity.last(), bufferSource, packedLight, isNether,
+                    anchor.x, anchor.y, anchor.z);
         }
     }
 

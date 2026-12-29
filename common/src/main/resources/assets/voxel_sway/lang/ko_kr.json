@@ -1,7 +1,9 @@
 {
   "voxel_sway.configuration.title": "Voxel Sway 설정",
   "voxel_sway.configuration.section.voxel_sway.client.toml": "Voxel Sway",
+  "voxel_sway.configuration.section.voxel.sway.client.toml": "Voxel Sway",
   "voxel_sway.configuration.section.voxel_sway.client.toml.title": "Voxel Sway 기능 설정",
+  "voxel_sway.configuration.section.voxel.sway.client.toml.title": "Voxel Sway 기능 설정",
   "voxel_sway.configuration.banners": "바닐라 현수막",
   "voxel_sway.configuration.banners.tooltip": "서 있는 현수막과 벽걸이 현수막을 재복셀화하여 바람과 엔티티 밀기에 흔들리게 합니다 (자동은 Physics Mod / Banner Physics에 양보합니다).",
   "voxel_sway.configuration.captainHeadBanners": "습격 대장 머리 현수막",

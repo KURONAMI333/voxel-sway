@@ -1,7 +1,9 @@
 {
   "voxel_sway.configuration.title": "Voxel Sway Settings",
   "voxel_sway.configuration.section.voxel_sway.client.toml": "Voxel Sway",
+  "voxel_sway.configuration.section.voxel.sway.client.toml": "Voxel Sway",
   "voxel_sway.configuration.section.voxel_sway.client.toml.title": "Voxel Sway Features",
+  "voxel_sway.configuration.section.voxel.sway.client.toml.title": "Voxel Sway Features",
   "voxel_sway.configuration.banners": "Vanilla Banners",
   "voxel_sway.configuration.banners.tooltip": "Re-voxelize standing and wall banners with wind and entity push (AUTO yields to Physics Mod / Banner Physics).",
   "voxel_sway.configuration.captainHeadBanners": "Raid Captain Head Banners",

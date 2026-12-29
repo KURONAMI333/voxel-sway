@@ -1,7 +1,9 @@
 {
   "voxel_sway.configuration.title": "Voxel Sway 设置",
   "voxel_sway.configuration.section.voxel_sway.client.toml": "Voxel Sway",
+  "voxel_sway.configuration.section.voxel.sway.client.toml": "Voxel Sway",
   "voxel_sway.configuration.section.voxel_sway.client.toml.title": "Voxel Sway 功能设置",
+  "voxel_sway.configuration.section.voxel.sway.client.toml.title": "Voxel Sway 功能设置",
   "voxel_sway.configuration.banners": "原版旗帜",
   "voxel_sway.configuration.banners.tooltip": "将立式与墙挂旗帜重新体素化，随风和实体推动摇曳（自动模式会礼让 Physics Mod / Banner Physics）。",
   "voxel_sway.configuration.captainHeadBanners": "袭击队长头戴旗帜",

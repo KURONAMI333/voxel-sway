@@ -1,16 +1,21 @@
 package com.kuronami.voxelsway.client.cape;
 
+import com.kuronami.revox.api.ReVoxQuality;
 import com.kuronami.revox.core.grid.VoxelField;
 import com.kuronami.revox.core.mesh.BakedVoxelMesh;
 import com.kuronami.revox.core.mesh.VoxelMesher;
 import com.kuronami.revox.core.raster.QuadVoxelizer;
 import com.kuronami.revox.core.sim.ClothSolver;
 import com.kuronami.revox.core.sim.SimInput;
+import com.kuronami.revox.impl.client.ReVoxEngine;
 import com.kuronami.revox.impl.texture.TextureSamplerUtil;
 import com.kuronami.voxelsway.client.VoxelSwayClientRuntime;
 import com.kuronami.voxelsway.client.config.VoxelSwayConfigState;
+import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.HashSet;
 import java.util.Iterator;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
@@ -21,10 +26,10 @@ import net.minecraft.client.player.AbstractClientPlayer;
 import net.minecraft.client.resources.PlayerSkin;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.entity.EquipmentSlot;
+import net.minecraft.world.entity.Pose;
 import net.minecraft.world.entity.player.PlayerModelPart;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
-import net.minecraft.world.phys.Vec3;
 
 /**
  * Player cape cloth simulation. The cloth is stepped in entity-relative coordinates around
@@ -61,12 +66,14 @@ public final class VoxCapeService {
             double envZ = player.getZ();
             float yaw = player.yBodyRot;
             float lean = player.isCrouching() ? 0.35f : 0.0f;
-            Vec3 vel = player.getDeltaMovement();
+            double vxBps = (player.getX() - player.xo) * 20.0;
+            double vyBps = (player.getY() - player.yo) * 20.0;
+            double vzBps = (player.getZ() - player.zo) * 20.0;
 
             in.timeSec = timeSec;
             in.dt = dt;
             VoxelSwayClientRuntime.fillEnvironment(level, envX, envY, envZ, timeSec, in);
-            cloth.stepCape(in, 0.0, 0.0, 0.0, yaw, lean, vel.x, vel.y, vel.z);
+            cloth.stepCape(in, 0.0, 0.0, 0.0, yaw, lean, vxBps, vyBps, vzBps);
             QUAD_VOXELIZER.rasterize(cloth, cropped, CAPE_W, CAPE_H, field, false, 0.0f, false);
             VOXEL_MESHER.meshWithShadow(field, colorMesh, shadowMesh);
             simulatedOnce = true;
@@ -126,17 +133,32 @@ public final class VoxCapeService {
     }
 
     public static void tick(Minecraft mc, ClientLevel level, double timeSec, double dt, long simTick) {
-        if (!VoxelSwayConfigState.isPlayerCapesActive()) {
+        ReVoxQuality quality = ReVoxEngine.qualityPreset();
+        int maxCapes = quality.maxCapes();
+        if (!VoxelSwayConfigState.isPlayerCapesActive() || maxCapes <= 0) {
             CAPES.clear();
             return;
         }
-        Set<UUID> seen = new HashSet<>();
+        double cullDist = quality.cullDist();
+        double cullDistSq = cullDist * cullDist;
+        List<AbstractClientPlayer> candidates = new ArrayList<>();
         for (AbstractClientPlayer player : level.players()) {
-            UUID id = player.getUUID();
             if (!isEligible(player)) {
-                CAPES.remove(id);
                 continue;
             }
+            if (mc.player != null && player.distanceToSqr(mc.player) > cullDistSq) {
+                continue;
+            }
+            candidates.add(player);
+        }
+        if (mc.player != null && candidates.size() > maxCapes) {
+            candidates.sort(Comparator.comparingDouble(p -> p.distanceToSqr(mc.player)));
+        }
+        int limit = Math.min(maxCapes, candidates.size());
+        Set<UUID> seen = new HashSet<>(limit);
+        for (int i = 0; i < limit; i++) {
+            AbstractClientPlayer player = candidates.get(i);
+            UUID id = player.getUUID();
             seen.add(id);
             Entry e = CAPES.computeIfAbsent(id, k -> new Entry());
             e.simulate(player, level, timeSec, dt);
@@ -149,8 +171,15 @@ public final class VoxCapeService {
         }
     }
 
-    private static boolean isEligible(AbstractClientPlayer player) {
-        if (player.isInvisible() || !player.isModelPartShown(PlayerModelPart.CAPE)) {
+    public static boolean isEligible(AbstractClientPlayer player) {
+        if (player == null || player.isInvisible() || !player.isModelPartShown(PlayerModelPart.CAPE)) {
+            return false;
+        }
+        Pose pose = player.getPose();
+        if (pose != Pose.STANDING && pose != Pose.CROUCHING) {
+            return false;
+        }
+        if (player.isPassenger() || Math.abs(player.getScale() - 1.0f) > 1e-3f) {
             return false;
         }
         PlayerSkin skin = player.getSkin();

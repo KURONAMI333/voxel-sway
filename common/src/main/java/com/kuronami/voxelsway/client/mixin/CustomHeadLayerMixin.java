@@ -126,7 +126,7 @@ public abstract class CustomHeadLayerMixin<T extends LivingEntity, M extends Ent
         poseStack.popPose();
 
         PoseStack worldPose = new PoseStack();
-        worldPose.translate(barPos.x - 0.5F, barPos.y - 1.8125F, barPos.z - 0.5F);
+        worldPose.translate(barPos.x, barPos.y, barPos.z);
         VertexConsumer clothVc = bufferSource.getBuffer(RenderType.entitySolid(VoxelMeshSubmitter.WHITE_16X16));
         if (shadowPass) {
             VoxelMeshSubmitter.submitShadow(mesh, worldPose.last(), clothVc,

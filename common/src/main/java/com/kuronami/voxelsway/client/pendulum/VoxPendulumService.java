@@ -1,5 +1,6 @@
 package com.kuronami.voxelsway.client.pendulum;
 
+import com.kuronami.revox.api.ReVoxQuality;
 import com.kuronami.revox.core.budget.BudgetManager;
 import com.kuronami.revox.core.budget.BudgetManager.LodTier;
 import com.kuronami.revox.core.grid.VoxelField;
@@ -14,10 +15,12 @@ import com.kuronami.revox.impl.client.VoxelMeshSubmitter;
 import com.kuronami.revox.impl.texture.TextureSamplerUtil;
 import com.kuronami.voxelsway.client.VoxelSwayClientRuntime;
 import com.kuronami.voxelsway.client.config.VoxelSwayConfigState;
+import com.kuronami.voxelsway.client.pendulum.HangingPendulumDetector.Assembly;
 import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.blaze3d.vertex.VertexConsumer;
-import java.util.HashSet;
+import java.util.ArrayList;
 import java.util.Iterator;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
@@ -46,7 +49,7 @@ import net.minecraft.world.phys.Vec3;
  */
 public final class VoxPendulumService {
 
-    private static final int SCAN_INTERVAL_TICKS = 20;
+    private static final int CHUNKS_PER_TICK = 3;
     private static final double LANTERN_HANGER_DROP = 6.0 / 16.0;
     private static final double LANTERN_CAP_OFFSET = 7.0 / 16.0;
     private static final double LANTERN_BODY_OFFSET = 11.5 / 16.0;
@@ -97,6 +100,10 @@ public final class VoxPendulumService {
             this.instanceHash = topPos.hashCode();
             this.solver = new PendulumSolver(Math.max(1, chainBlocks), hasLantern);
         }
+
+        int totalBlocks() {
+            return chainBlocks + (hasLantern ? 1 : 0);
+        }
     }
 
     private static final Map<BlockPos, Entry> PENDULUMS = new ConcurrentHashMap<>();
@@ -104,6 +111,8 @@ public final class VoxPendulumService {
     private static final LineVoxelizer LINE_VOXELIZER = new LineVoxelizer();
     private static final BoxVoxelizer BOX_VOXELIZER = new BoxVoxelizer();
     private static final VoxelMesher VOXEL_MESHER = new VoxelMesher();
+    private static int scanCursor;
+    private static int lastScanRadius = -1;
 
     private VoxPendulumService() {
     }
@@ -111,6 +120,8 @@ public final class VoxPendulumService {
     public static void clear() {
         PENDULUMS.clear();
         DYNAMIC_BLOCKS.clear();
+        scanCursor = 0;
+        lastScanRadius = -1;
     }
 
     public static void clearTextures() {
@@ -128,33 +139,78 @@ public final class VoxPendulumService {
     }
 
     public static void tick(Minecraft mc, ClientLevel level, double timeSec, double dt, long simTick) {
-        if (!VoxelSwayConfigState.isHangingChainsAndLanternsActive()) {
-            PENDULUMS.clear();
-            DYNAMIC_BLOCKS.clear();
+        ReVoxQuality quality = ReVoxEngine.qualityPreset();
+        if (quality == ReVoxQuality.OFF || !VoxelSwayConfigState.isHangingChainsAndLanternsActive()) {
+            if (!PENDULUMS.isEmpty() || !DYNAMIC_BLOCKS.isEmpty()) {
+                clearWithDirtySections(mc);
+            }
             return;
         }
         if (mc.player == null) {
             return;
         }
-        if (simTick % SCAN_INTERVAL_TICKS == 0 || PENDULUMS.isEmpty()) {
-            scan(level, mc.player);
-        }
+
+        // 1. Validate existing pendulums, detect assembly changes (F2), and drop VANILLA_FALLBACK.
+        List<Entry> rebuiltEntries = null;
         Iterator<Map.Entry<BlockPos, Entry>> it = PENDULUMS.entrySet().iterator();
         while (it.hasNext()) {
             Entry e = it.next().getValue();
-            if (!level.isLoaded(e.topPos) || !HangingPendulumDetector.isFreeHanging(level, e.topPos)) {
+            if (!level.isLoaded(e.topPos)) {
                 it.remove();
                 removeDynamicBlocks(e);
+                markColumnSectionsDirty(mc, e.topPos, e.totalBlocks());
                 continue;
             }
-            double dx = e.pivot.x - mc.player.getX();
-            double dy = e.pivot.y - mc.player.getY();
-            double dz = e.pivot.z - mc.player.getZ();
-            double distSq = dx * dx + dy * dy + dz * dz;
-            LodTier tier = BudgetManager.classifyLod(distSq, ReVoxEngine.qualityPreset(), true);
+            Assembly asm = HangingPendulumDetector.findAssembly(level, e.topPos);
+            if (asm == null) {
+                it.remove();
+                removeDynamicBlocks(e);
+                markColumnSectionsDirty(mc, e.topPos, e.totalBlocks());
+                continue;
+            }
+            double distSq = distSqToPlayer(e.pivot, mc.player);
+            LodTier tier = BudgetManager.classifyLod(distSq, quality, true);
             if (tier == LodTier.VANILLA_FALLBACK) {
                 it.remove();
                 removeDynamicBlocks(e);
+                markColumnSectionsDirty(mc, e.topPos, e.totalBlocks());
+                continue;
+            }
+            if (asm.chainBlocks() != e.chainBlocks
+                    || asm.hasLantern() != e.hasLantern
+                    || asm.soulLantern() != e.soulLantern) {
+                int oldSpan = e.totalBlocks();
+                removeDynamicBlocks(e);
+                Entry rebuilt = new Entry(e.topPos, e.pivot, asm.chainBlocks(), asm.hasLantern(), asm.soulLantern());
+                addDynamicBlocks(rebuilt);
+                markColumnSectionsDirty(mc, e.topPos, Math.max(oldSpan, rebuilt.totalBlocks()));
+                if (rebuiltEntries == null) {
+                    rebuiltEntries = new ArrayList<>();
+                }
+                rebuiltEntries.add(rebuilt);
+            }
+        }
+        if (rebuiltEntries != null) {
+            for (Entry rebuilt : rebuiltEntries) {
+                PENDULUMS.put(rebuilt.topPos, rebuilt);
+            }
+        }
+
+        // 2. Enforce maxPendulums cap if quality preset shrank.
+        int maxPendulums = quality.maxPendulums();
+        if (PENDULUMS.size() > maxPendulums) {
+            trimToBudget(mc, mc.player, maxPendulums);
+        }
+
+        // 3. Distributed rolling chunk scan (2..4 chunks per tick, no isEmpty() full sweep).
+        scanRolling(mc, level, mc.player, quality);
+
+        // 4. Step physics and update meshes.
+        boolean playerPush = ReVoxEngine.playerPush();
+        for (Entry e : PENDULUMS.values()) {
+            double distSq = distSqToPlayer(e.pivot, mc.player);
+            LodTier tier = BudgetManager.classifyLod(distSq, quality, true);
+            if (tier == LodTier.VANILLA_FALLBACK) {
                 continue;
             }
             if (tier == LodTier.STATIC_HOLD) {
@@ -176,11 +232,56 @@ public final class VoxPendulumService {
             }
             float[] wind = VoxelSwayClientRuntime.sampleWind(level, e.pivot.x, e.pivot.y, e.pivot.z, timeSec);
             e.solver.step(wind[0], wind[1], wind[2], timeSec, stepDt);
-            applyPlayerImpulse(e, mc.player);
+            if (playerPush) {
+                applyPlayerImpulse(e, mc.player);
+            }
             if (!e.meshedOnce || e.solver.wasStableChanged()) {
                 remeshPose(e, e.solver.stableTiltX(), e.solver.stableTiltZ(),
                         e.chainMesh, e.chainShadow, e.lanternMesh, e.lanternShadow);
                 e.meshedOnce = true;
+            }
+        }
+    }
+
+    private static void clearWithDirtySections(Minecraft mc) {
+        List<Entry> prev = new ArrayList<>(PENDULUMS.values());
+        PENDULUMS.clear();
+        DYNAMIC_BLOCKS.clear();
+        scanCursor = 0;
+        lastScanRadius = -1;
+        for (Entry e : prev) {
+            markColumnSectionsDirty(mc, e.topPos, e.totalBlocks());
+        }
+    }
+
+    private static void markColumnSectionsDirty(Minecraft mc, BlockPos topPos, int blockSpan) {
+        if (mc == null || mc.levelRenderer == null || topPos == null) {
+            return;
+        }
+        int cx = topPos.getX() >> 4;
+        int cz = topPos.getZ() >> 4;
+        int minSy = (topPos.getY() - Math.max(1, blockSpan) - 1) >> 4;
+        int maxSy = topPos.getY() >> 4;
+        for (int sy = minSy; sy <= maxSy; sy++) {
+            mc.levelRenderer.setSectionDirty(cx, sy, cz);
+        }
+    }
+
+    private static double distSqToPlayer(Vec3 pivot, Player player) {
+        double dx = pivot.x - player.getX();
+        double dy = pivot.y - player.getY();
+        double dz = pivot.z - player.getZ();
+        return dx * dx + dy * dy + dz * dz;
+    }
+
+    private static void trimToBudget(Minecraft mc, Player player, int maxPendulums) {
+        List<Entry> sorted = new ArrayList<>(PENDULUMS.values());
+        sorted.sort((a, b) -> Double.compare(distSqToPlayer(a.pivot, player), distSqToPlayer(b.pivot, player)));
+        for (int i = Math.max(0, maxPendulums); i < sorted.size(); i++) {
+            Entry excess = sorted.get(i);
+            if (PENDULUMS.remove(excess.topPos, excess)) {
+                removeDynamicBlocks(excess);
+                markColumnSectionsDirty(mc, excess.topPos, excess.totalBlocks());
             }
         }
     }
@@ -198,111 +299,129 @@ public final class VoxPendulumService {
         if (dx * dx + dy * dy + dz * dz > 1.5 * 1.5) {
             return;
         }
-        Vec3 vel = player.getDeltaMovement();
-        double len = Math.sqrt(vel.x * vel.x + vel.z * vel.z);
-        if (len < 0.02) {
+        double vx = player.getX() - player.xo;
+        double vz = player.getZ() - player.zo;
+        if (vx * vx + vz * vz < 0.02 * 0.02) {
             return;
         }
-        e.solver.applyImpulse(vel.x * 0.08, vel.z * 0.08);
+        e.solver.applyImpulse(vx * 0.08, vz * 0.08);
     }
 
-    private static void scan(ClientLevel level, Player player) {
-        int chunkRadius = Math.min(8, Math.max(3,
-                (int) Math.ceil(ReVoxEngine.qualityPreset().staticHoldDist() / 16.0)));
+    private static void scanRolling(Minecraft mc, ClientLevel level, Player player, ReVoxQuality quality) {
+        int chunkRadius = Math.min(8, Math.max(3, (int) Math.ceil(quality.cullDist() / 16.0)));
+        int side = chunkRadius * 2 + 1;
+        int totalChunks = side * side;
+        if (lastScanRadius != chunkRadius || scanCursor >= totalChunks || scanCursor < 0) {
+            scanCursor = 0;
+            lastScanRadius = chunkRadius;
+        }
         int pcx = player.blockPosition().getX() >> 4;
         int pcz = player.blockPosition().getZ() >> 4;
-        Set<BlockPos> found = new HashSet<>();
-        for (int dcx = -chunkRadius; dcx <= chunkRadius; dcx++) {
-            for (int dcz = -chunkRadius; dcz <= chunkRadius; dcz++) {
-                ChunkAccess chunk = level.getChunkSource().getChunk(pcx + dcx, pcz + dcz, false);
-                if (chunk == null) {
-                    continue;
-                }
-                int baseX = chunk.getPos().getMinBlockX();
-                int baseZ = chunk.getPos().getMinBlockZ();
-                int minY = chunk.getMinBuildHeight();
-                LevelChunkSection[] sections = chunk.getSections();
-                for (int si = 0; si < sections.length; si++) {
-                    LevelChunkSection section = sections[si];
-                    if (section == null || section.hasOnlyAir()) {
-                        continue;
-                    }
-                    if (!section.maybeHas(state -> state.is(Blocks.CHAIN)
-                            || state.is(Blocks.LANTERN) || state.is(Blocks.SOUL_LANTERN))) {
-                        continue;
-                    }
-                    int baseY = minY + (si << 4);
-                    for (int ly = 0; ly < 16; ly++) {
-                        for (int lx = 0; lx < 16; lx++) {
-                            for (int lz = 0; lz < 16; lz++) {
-                                BlockState state = section.getBlockState(lx, ly, lz);
-                                boolean chain = HangingPendulumDetector.isVerticalChain(state);
-                                boolean lantern = !chain && HangingPendulumDetector.isHangingLantern(state);
-                                if (!chain && !lantern) {
-                                    continue;
-                                }
-                                BlockPos pos = new BlockPos(baseX + lx, baseY + ly, baseZ + lz);
-                                if (HangingPendulumDetector.isVerticalChain(level.getBlockState(pos.above()))) {
-                                    continue;
-                                }
-                                tryRegisterColumn(level, pos, chain, found);
-                            }
-                        }
-                    }
-                }
-            }
+        int steps = Math.min(CHUNKS_PER_TICK, totalChunks);
+        for (int s = 0; s < steps; s++) {
+            int idx = (scanCursor + s) % totalChunks;
+            int dcx = (idx / side) - chunkRadius;
+            int dcz = (idx % side) - chunkRadius;
+            scanChunk(mc, level, player, quality, pcx + dcx, pcz + dcz);
         }
-        Iterator<Map.Entry<BlockPos, Entry>> it = PENDULUMS.entrySet().iterator();
-        while (it.hasNext()) {
-            Entry e = it.next().getValue();
-            if (!found.contains(e.topPos)) {
-                it.remove();
-                removeDynamicBlocks(e);
+        scanCursor = (scanCursor + steps) % totalChunks;
+    }
+
+    private static void scanChunk(Minecraft mc, ClientLevel level, Player player, ReVoxQuality quality,
+                                  int cx, int cz) {
+        ChunkAccess chunk = level.getChunkSource().getChunk(cx, cz, false);
+        if (chunk == null) {
+            return;
+        }
+        int baseX = chunk.getPos().getMinBlockX();
+        int baseZ = chunk.getPos().getMinBlockZ();
+        int minY = chunk.getMinBuildHeight();
+        LevelChunkSection[] sections = chunk.getSections();
+        BlockPos.MutableBlockPos abovePos = new BlockPos.MutableBlockPos();
+        for (int si = 0; si < sections.length; si++) {
+            LevelChunkSection section = sections[si];
+            if (section == null || section.hasOnlyAir()) {
+                continue;
+            }
+            if (!section.maybeHas(state -> state.is(Blocks.CHAIN)
+                    || state.is(Blocks.LANTERN) || state.is(Blocks.SOUL_LANTERN))) {
+                continue;
+            }
+            int baseY = minY + (si << 4);
+            for (int ly = 0; ly < 16; ly++) {
+                int wy = baseY + ly;
+                for (int lx = 0; lx < 16; lx++) {
+                    int wx = baseX + lx;
+                    for (int lz = 0; lz < 16; lz++) {
+                        BlockState state = section.getBlockState(lx, ly, lz);
+                        boolean chain = HangingPendulumDetector.isVerticalChain(state);
+                        boolean lantern = !chain && HangingPendulumDetector.isHangingLantern(state);
+                        if (!chain && !lantern) {
+                            continue;
+                        }
+                        int wz = baseZ + lz;
+                        abovePos.set(wx, wy + 1, wz);
+                        if (HangingPendulumDetector.isVerticalChain(level.getBlockState(abovePos))) {
+                            continue;
+                        }
+                        tryRegisterColumn(mc, level, player, quality, new BlockPos(wx, wy, wz));
+                    }
+                }
             }
         }
     }
 
-    private static void tryRegisterColumn(ClientLevel level, BlockPos topPos, boolean startsWithChain,
-                                          Set<BlockPos> found) {
-        if (!HangingPendulumDetector.isFreeHanging(level, topPos)) {
-            return;
-        }
-        int count = 0;
-        boolean hasLantern = false;
-        boolean soul = false;
-        if (startsWithChain) {
-            BlockPos cursor = topPos;
-            while (HangingPendulumDetector.isVerticalChain(level.getBlockState(cursor))) {
-                count++;
-                cursor = cursor.below();
-                if (count > HangingPendulumDetector.MAX_CHAIN_BLOCKS) {
-                    return;
-                }
-            }
-            BlockState bottom = level.getBlockState(cursor);
-            if (HangingPendulumDetector.isHangingLantern(bottom)) {
-                hasLantern = true;
-                soul = bottom.is(Blocks.SOUL_LANTERN);
-            }
-        } else {
-            BlockState topState = level.getBlockState(topPos);
-            hasLantern = true;
-            soul = topState.is(Blocks.SOUL_LANTERN);
-        }
-
-        found.add(topPos);
+    private static void tryRegisterColumn(Minecraft mc, ClientLevel level, Player player, ReVoxQuality quality,
+                                          BlockPos topPos) {
         if (PENDULUMS.containsKey(topPos)) {
             return;
         }
+        Assembly asm = HangingPendulumDetector.findAssembly(level, topPos);
+        if (asm == null) {
+            return;
+        }
         Vec3 pivot = new Vec3(topPos.getX() + 0.5, topPos.getY() + 1.0, topPos.getZ() + 0.5);
-        Entry entry = new Entry(topPos, pivot, count, hasLantern, soul);
-        PENDULUMS.put(topPos, entry);
-        BlockPos c = topPos;
-        for (int i = 0; i < count; i++) {
+        double distSq = distSqToPlayer(pivot, player);
+        double cullDist = quality.cullDist();
+        if (distSq > cullDist * cullDist) {
+            return;
+        }
+        int maxPendulums = quality.maxPendulums();
+        if (maxPendulums <= 0) {
+            return;
+        }
+        if (PENDULUMS.size() >= maxPendulums) {
+            Entry farthest = null;
+            double farthestDistSq = -1.0;
+            for (Entry existing : PENDULUMS.values()) {
+                double d = distSqToPlayer(existing.pivot, player);
+                if (d > farthestDistSq) {
+                    farthestDistSq = d;
+                    farthest = existing;
+                }
+            }
+            if (farthest == null || farthestDistSq <= distSq) {
+                return;
+            }
+            if (PENDULUMS.remove(farthest.topPos, farthest)) {
+                removeDynamicBlocks(farthest);
+                markColumnSectionsDirty(mc, farthest.topPos, farthest.totalBlocks());
+            }
+        }
+        BlockPos immutableTop = topPos.immutable();
+        Entry entry = new Entry(immutableTop, pivot, asm.chainBlocks(), asm.hasLantern(), asm.soulLantern());
+        addDynamicBlocks(entry);
+        PENDULUMS.put(immutableTop, entry);
+        markColumnSectionsDirty(mc, immutableTop, entry.totalBlocks());
+    }
+
+    private static void addDynamicBlocks(Entry e) {
+        BlockPos c = e.topPos;
+        for (int i = 0; i < e.chainBlocks; i++) {
             DYNAMIC_BLOCKS.add(c.immutable());
             c = c.below();
         }
-        if (hasLantern) {
+        if (e.hasLantern) {
             DYNAMIC_BLOCKS.add(c.immutable());
         }
     }
@@ -344,16 +463,16 @@ public final class VoxPendulumService {
             double[] points = new double[(segCount + 1) * 3];
             for (int i = 0; i <= e.chainBlocks; i++) {
                 int k = i * 3;
-                points[k] = e.pivot.x + dir[0] * i;
-                points[k + 1] = e.pivot.y + dir[1] * i;
-                points[k + 2] = e.pivot.z + dir[2] * i;
+                points[k] = dir[0] * i;
+                points[k + 1] = dir[1] * i;
+                points[k + 2] = dir[2] * i;
             }
             if (e.hasLantern) {
                 int k = segCount * 3;
                 double endLen = e.chainBlocks + LANTERN_HANGER_DROP;
-                points[k] = e.pivot.x + dir[0] * endLen;
-                points[k + 1] = e.pivot.y + dir[1] * endLen;
-                points[k + 2] = e.pivot.z + dir[2] * endLen;
+                points[k] = dir[0] * endLen;
+                points[k + 1] = dir[1] * endLen;
+                points[k + 2] = dir[2] * endLen;
             }
             LINE_VOXELIZER.meshPolyline(points, segCount + 1, chainColors, 1, chainOut, chainShadowOut);
         } else {
@@ -374,12 +493,12 @@ public final class VoxPendulumService {
         LanternTextures tex = getLanternTextures(e.soulLantern);
         double bodyDist = e.chainBlocks + LANTERN_BODY_OFFSET;
         double capDist = e.chainBlocks + LANTERN_CAP_OFFSET;
-        double bx = e.pivot.x + dir[0] * bodyDist;
-        double by = e.pivot.y + dir[1] * bodyDist;
-        double bz = e.pivot.z + dir[2] * bodyDist;
-        double cx = e.pivot.x + dir[0] * capDist;
-        double cy = e.pivot.y + dir[1] * capDist;
-        double cz = e.pivot.z + dir[2] * capDist;
+        double bx = dir[0] * bodyDist;
+        double by = dir[1] * bodyDist;
+        double bz = dir[2] * bodyDist;
+        double cx = dir[0] * capDist;
+        double cy = dir[1] * capDist;
+        double cz = dir[2] * capDist;
 
         // BoxVoxelizer applies R = Rz(tiltZRad) * Rx(tiltXRad), where Rx(+a) tilts -Y toward -Z
         // and Rz(+b) tilts -Y toward +X; passing (-tiltZ, tiltX) aligns with PendulumSolver dir.
@@ -508,9 +627,6 @@ public final class VoxPendulumService {
         VertexConsumer vc = null;
         boolean shadowPass = IrisCompat.isRenderingShadowPass();
         boolean isNether = level.dimension() == Level.NETHER;
-        float offX = (float) -camPos.x;
-        float offY = (float) -camPos.y;
-        float offZ = (float) -camPos.z;
         BlockPos.MutableBlockPos lightPos = new BlockPos.MutableBlockPos();
         boolean drewAny = false;
 
@@ -528,6 +644,9 @@ public final class VoxPendulumService {
             if (!hasChain && !hasLant) {
                 continue;
             }
+            float offX = (float) (e.pivot.x - camPos.x);
+            float offY = (float) (e.pivot.y - camPos.y);
+            float offZ = (float) (e.pivot.z - camPos.z);
             int packedLight;
             if (shadowPass) {
                 packedLight = LightTexture.FULL_BRIGHT;

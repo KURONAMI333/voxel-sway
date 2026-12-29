@@ -1,7 +1,9 @@
 {
   "voxel_sway.configuration.title": "Configurações do Voxel Sway",
   "voxel_sway.configuration.section.voxel_sway.client.toml": "Voxel Sway",
+  "voxel_sway.configuration.section.voxel.sway.client.toml": "Voxel Sway",
   "voxel_sway.configuration.section.voxel_sway.client.toml.title": "Recursos do Voxel Sway",
+  "voxel_sway.configuration.section.voxel.sway.client.toml.title": "Recursos do Voxel Sway",
   "voxel_sway.configuration.banners": "Estandartes Vanilla",
   "voxel_sway.configuration.banners.tooltip": "Revoxeliza estandartes de pé e de parede com vento e empurrão de entidades (AUTO cede para Physics Mod / Banner Physics).",
   "voxel_sway.configuration.captainHeadBanners": "Estandartes de Capitão de Invasão",

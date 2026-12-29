@@ -1,7 +1,9 @@
 {
   "voxel_sway.configuration.title": "Voxel Sway-Einstellungen",
   "voxel_sway.configuration.section.voxel_sway.client.toml": "Voxel Sway",
+  "voxel_sway.configuration.section.voxel.sway.client.toml": "Voxel Sway",
   "voxel_sway.configuration.section.voxel_sway.client.toml.title": "Voxel Sway-Funktionen",
+  "voxel_sway.configuration.section.voxel.sway.client.toml.title": "Voxel Sway-Funktionen",
   "voxel_sway.configuration.banners": "Vanilla-Banner",
   "voxel_sway.configuration.banners.tooltip": "Voxelisiert stehende und Wand-Banner neu mit Wind und Kreatur-Schub (AUTO tritt vor Physics Mod / Banner Physics zurück).",
   "voxel_sway.configuration.captainHeadBanners": "Plünderer-Hauptmann-Kopfbanner",

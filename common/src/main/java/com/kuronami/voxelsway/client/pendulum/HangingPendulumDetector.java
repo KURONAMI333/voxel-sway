@@ -18,6 +18,15 @@ public final class HangingPendulumDetector {
 
     public static final int MAX_CHAIN_BLOCKS = 8;
 
+    /**
+     * Snapshot of a validated ceiling-hung pendulum column starting at its topmost block.
+     */
+    public record Assembly(int chainBlocks, boolean hasLantern, boolean soulLantern) {
+        public int totalBlocks() {
+            return chainBlocks + (hasLantern ? 1 : 0);
+        }
+    }
+
     private HangingPendulumDetector() {
     }
 
@@ -37,6 +46,50 @@ public final class HangingPendulumDetector {
 
     public static boolean isValidSupport(BlockState above) {
         return above != null && !above.isAir() && !above.liquid();
+    }
+
+    /**
+     * Validates and measures a free-hanging pendulum anchored at {@code topPos} (the topmost
+     * block below a non-chain ceiling support). Returns {@code null} if invalid or non-top.
+     */
+    public static Assembly findAssembly(BlockGetter level, BlockPos topPos) {
+        if (level == null || topPos == null) {
+            return null;
+        }
+        BlockState above = level.getBlockState(topPos.above());
+        if (!isValidSupport(above) || isVerticalChain(above)) {
+            return null;
+        }
+        BlockState topState = level.getBlockState(topPos);
+        if (isHangingLantern(topState)) {
+            if (level.getBlockState(topPos.below()).blocksMotion()) {
+                return null;
+            }
+            return new Assembly(0, true, topState.is(Blocks.SOUL_LANTERN));
+        }
+        if (!isVerticalChain(topState)) {
+            return null;
+        }
+        int chains = 0;
+        BlockPos cursor = topPos;
+        while (isVerticalChain(level.getBlockState(cursor))) {
+            chains++;
+            if (chains > MAX_CHAIN_BLOCKS) {
+                return null;
+            }
+            cursor = cursor.below();
+        }
+        BlockState bottom = level.getBlockState(cursor);
+        if (isHangingLantern(bottom)) {
+            if (level.getBlockState(cursor.below()).blocksMotion()) {
+                return null;
+            }
+            return new Assembly(chains, true, bottom.is(Blocks.SOUL_LANTERN));
+        }
+        if (bottom.isAir()) {
+            return new Assembly(chains, false, false);
+        }
+        return null;
     }
 
     public static boolean isFreeHanging(BlockGetter level, BlockPos pos) {

@@ -21,6 +21,7 @@ import net.minecraft.client.renderer.MultiBufferSource;
 import net.minecraft.client.renderer.RenderType;
 import net.minecraft.core.BlockPos;
 import net.minecraft.world.level.Level;
+import net.minecraft.world.phys.Vec3;
 
 /**
  * Client-side simulation entrypoint. Physics runs only from {@link #onClientTick(Minecraft)};
@@ -48,6 +49,9 @@ public final class VoxelSwayClientRuntime {
         if (level != lastLevel) {
             lastLevel = level;
             clearAll();
+        }
+        if (mc.isPaused()) {
+            return;
         }
         simTimeSec += 0.05;
         simTick++;
@@ -155,6 +159,20 @@ public final class VoxelSwayClientRuntime {
      */
     public static void submitWorldMesh(BakedVoxelMesh mesh, PoseStack.Pose pose, MultiBufferSource bufferSource,
                                        int packedLight, boolean nether) {
+        submitAnchoredMesh(mesh, pose, bufferSource, packedLight, nether, 0.0, 0.0, 0.0);
+    }
+
+    public static void submitWorldShadow(BakedVoxelMesh shadowMesh, PoseStack.Pose pose,
+                                         MultiBufferSource bufferSource, int packedLight) {
+        submitAnchoredShadow(shadowMesh, pose, bufferSource, packedLight, 0.0, 0.0, 0.0);
+    }
+
+    /**
+     * Submits an anchor-relative voxel mesh at the interpolated world anchor position.
+     */
+    public static void submitAnchoredMesh(BakedVoxelMesh mesh, PoseStack.Pose pose, MultiBufferSource bufferSource,
+                                          int packedLight, boolean nether,
+                                          double anchorX, double anchorY, double anchorZ) {
         if (mesh == null || mesh.quadCount() <= 0 || bufferSource == null) {
             return;
         }
@@ -162,16 +180,17 @@ public final class VoxelSwayClientRuntime {
         if (mc == null || mc.player == null) {
             return;
         }
-        double camX = mc.gameRenderer.getMainCamera().getPosition().x;
-        double camY = mc.gameRenderer.getMainCamera().getPosition().y;
-        double camZ = mc.gameRenderer.getMainCamera().getPosition().z;
+        Vec3 camPos = mc.gameRenderer.getMainCamera().getPosition();
+        float offX = (float) (anchorX - camPos.x);
+        float offY = (float) (anchorY - camPos.y);
+        float offZ = (float) (anchorZ - camPos.z);
         VertexConsumer vc = bufferSource.getBuffer(RenderType.entitySolid(VoxelMeshSubmitter.WHITE_16X16));
-        VoxelMeshSubmitter.submit(mesh, pose, vc, packedLight, false, nether,
-                (float) -camX, (float) -camY, (float) -camZ);
+        VoxelMeshSubmitter.submit(mesh, pose, vc, packedLight, false, nether, offX, offY, offZ);
     }
 
-    public static void submitWorldShadow(BakedVoxelMesh shadowMesh, PoseStack.Pose pose,
-                                         MultiBufferSource bufferSource, int packedLight) {
+    public static void submitAnchoredShadow(BakedVoxelMesh shadowMesh, PoseStack.Pose pose,
+                                            MultiBufferSource bufferSource, int packedLight,
+                                            double anchorX, double anchorY, double anchorZ) {
         if (shadowMesh == null || shadowMesh.quadCount() <= 0 || bufferSource == null) {
             return;
         }
@@ -179,11 +198,11 @@ public final class VoxelSwayClientRuntime {
         if (mc == null || mc.player == null) {
             return;
         }
-        double camX = mc.gameRenderer.getMainCamera().getPosition().x;
-        double camY = mc.gameRenderer.getMainCamera().getPosition().y;
-        double camZ = mc.gameRenderer.getMainCamera().getPosition().z;
+        Vec3 camPos = mc.gameRenderer.getMainCamera().getPosition();
+        float offX = (float) (anchorX - camPos.x);
+        float offY = (float) (anchorY - camPos.y);
+        float offZ = (float) (anchorZ - camPos.z);
         VertexConsumer vc = bufferSource.getBuffer(RenderType.entitySolid(VoxelMeshSubmitter.WHITE_16X16));
-        VoxelMeshSubmitter.submitShadow(shadowMesh, pose, vc,
-                LightTexture.FULL_BRIGHT, (float) -camX, (float) -camY, (float) -camZ);
+        VoxelMeshSubmitter.submitShadow(shadowMesh, pose, vc, LightTexture.FULL_BRIGHT, offX, offY, offZ);
     }
 }

@@ -8,6 +8,7 @@ import com.kuronami.voxelsway.client.fishing.VoxFishingHookRenderer;
 import com.kuronami.voxelsway.client.pendulum.VoxPendulumService;
 import fuzs.forgeconfigapiport.fabric.api.neoforge.v4.NeoForgeConfigRegistry;
 import fuzs.forgeconfigapiport.fabric.api.neoforge.v4.NeoForgeModConfigEvents;
+import fuzs.forgeconfigapiport.fabric.api.neoforge.v4.client.ConfigScreenFactoryRegistry;
 import java.util.HashSet;
 import java.util.Set;
 import net.fabricmc.api.ClientModInitializer;
@@ -32,6 +33,7 @@ import net.minecraft.world.level.block.LanternBlock;
 import net.minecraft.world.level.block.entity.BlockEntityType;
 import net.minecraft.world.level.block.state.BlockState;
 import net.neoforged.fml.config.ModConfig;
+import net.neoforged.neoforge.client.gui.ConfigurationScreen;
 
 /**
  * Client-only Fabric entrypoint for Voxel Sway (MC 1.21.1).
@@ -55,6 +57,8 @@ public final class VoxelSwayFabricClient implements ClientModInitializer {
         });
         NeoForgeConfigRegistry.INSTANCE.register(
                 VoxelSwayConstants.MOD_ID, ModConfig.Type.CLIENT, VoxelSwayFabricConfig.SPEC);
+        ConfigScreenFactoryRegistry.INSTANCE.register(
+                VoxelSwayConstants.MOD_ID, ConfigurationScreen::new);
         if (VoxelSwayFabricConfig.SPEC.isLoaded()) {
             VoxelSwayFabricConfig.syncToState();
         }

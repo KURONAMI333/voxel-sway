@@ -13,10 +13,6 @@ import net.minecraft.client.renderer.LightTexture;
 import net.minecraft.client.renderer.MultiBufferSource;
 import net.minecraft.client.renderer.RenderType;
 import net.minecraft.client.renderer.entity.layers.CapeLayer;
-import net.minecraft.client.resources.PlayerSkin;
-import net.minecraft.world.entity.EquipmentSlot;
-import net.minecraft.world.entity.player.PlayerModelPart;
-import net.minecraft.world.item.Items;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.phys.Vec3;
 import org.spongepowered.asm.mixin.Mixin;
@@ -38,17 +34,7 @@ public abstract class CapeLayerMixin {
             AbstractClientPlayer player, float limbSwing, float limbSwingAmount,
             float partialTick, float ageInTicks, float netHeadYaw, float headPitch,
             CallbackInfo ci) {
-        if (!VoxelSwayConfigState.isPlayerCapesActive()) {
-            return;
-        }
-        if (player.isInvisible() || !player.isModelPartShown(PlayerModelPart.CAPE)) {
-            return;
-        }
-        PlayerSkin skin = player.getSkin();
-        if (skin == null || skin.capeTexture() == null) {
-            return;
-        }
-        if (player.getItemBySlot(EquipmentSlot.CHEST).is(Items.ELYTRA)) {
+        if (!VoxelSwayConfigState.isPlayerCapesActive() || !VoxCapeService.isEligible(player)) {
             return;
         }
         Minecraft mc = Minecraft.getInstance();

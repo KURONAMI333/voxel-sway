@@ -3,9 +3,14 @@ package com.kuronami.voxelsway.client.fishing;
 import com.kuronami.revox.core.mesh.BakedVoxelMesh;
 import com.kuronami.revox.core.raster.LineVoxelizer;
 import com.kuronami.revox.core.sim.RopeSolver;
+import com.kuronami.revox.impl.client.ReVoxEngine;
 import com.kuronami.voxelsway.client.VoxelSwayClientRuntime;
 import com.kuronami.voxelsway.client.config.VoxelSwayConfigState;
+import com.kuronami.voxelsway.client.leash.VoxLeashSupport;
+import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.Iterator;
+import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import net.minecraft.client.Minecraft;
@@ -20,9 +25,9 @@ import net.minecraft.world.item.Items;
 import net.minecraft.world.phys.Vec3;
 
 /**
- * Third-person fishing line rope simulation. The line between the rod hand and the bobber is
- * simulated with {@link RopeSolver} during the client tick and rasterized with
- * {@link LineVoxelizer}; first-person lines keep the vanilla strip.
+ * Third-person fishing line rope simulation. The line between the bobber and the rod hand is
+ * simulated with {@link RopeSolver} in bobber-relative coordinates during the client tick and
+ * rasterized with {@link LineVoxelizer}; first-person lines keep the vanilla strip.
  */
 public final class VoxFishingService {
 
@@ -37,6 +42,9 @@ public final class VoxFishingService {
         final BakedVoxelMesh shadowMesh = new BakedVoxelMesh();
         boolean meshedOnce;
         long lastTick;
+    }
+
+    private record Candidate(int hookId, Vec3 bobber, Vec3 hand, double distSqToPlayer) {
     }
 
     private static final Map<Integer, Entry> LINES = new ConcurrentHashMap<>();
@@ -73,10 +81,13 @@ public final class VoxFishingService {
     }
 
     public static void tick(Minecraft mc, ClientLevel level, double timeSec, double dt, long simTick) {
-        if (!VoxelSwayConfigState.isThirdPersonFishingLineActive()) {
+        int maxRopes = ReVoxEngine.qualityPreset().maxRopes();
+        int budget = Math.max(0, maxRopes - VoxLeashSupport.activeCount());
+        if (!VoxelSwayConfigState.isThirdPersonFishingLineActive() || budget <= 0) {
             LINES.clear();
             return;
         }
+        List<Candidate> candidates = new ArrayList<>();
         for (Entity entity : level.entitiesForRendering()) {
             if (!(entity instanceof FishingHook hook)) {
                 continue;
@@ -95,10 +106,25 @@ public final class VoxFishingService {
             if (dx * dx + dy * dy + dz * dz > 64.0 * 64.0) {
                 continue;
             }
-            Entry e = LINES.computeIfAbsent(hook.getId(), ignored -> new Entry());
+            double distSq = mc.player != null ? hook.distanceToSqr(mc.player) : 0.0;
+            candidates.add(new Candidate(hook.getId(), bobber, hand, distSq));
+        }
+        if (candidates.size() > budget) {
+            candidates.sort(Comparator.comparingDouble(Candidate::distSqToPlayer));
+        }
+        int limit = Math.min(budget, candidates.size());
+        for (int i = 0; i < limit; i++) {
+            Candidate c = candidates.get(i);
+            Entry e = LINES.computeIfAbsent(c.hookId(), ignored -> new Entry());
             float[] wind = VoxelSwayClientRuntime.sampleWind(level,
-                    (hand.x + bobber.x) * 0.5, (hand.y + bobber.y) * 0.5, (hand.z + bobber.z) * 0.5, timeSec);
-            e.solver.step(bobber.x, bobber.y, bobber.z, hand.x, hand.y, hand.z,
+                    (c.hand().x + c.bobber().x) * 0.5,
+                    (c.hand().y + c.bobber().y) * 0.5,
+                    (c.hand().z + c.bobber().z) * 0.5,
+                    timeSec);
+            e.solver.step(0.0, 0.0, 0.0,
+                    c.hand().x - c.bobber().x,
+                    c.hand().y - c.bobber().y,
+                    c.hand().z - c.bobber().z,
                     wind[0], wind[1], wind[2], timeSec, dt, SLACK_FACTOR);
             if (!e.meshedOnce || e.solver.wasStableChanged()) {
                 LINE_VOXELIZER.meshPolyline(e.solver.positions(), NODE_COUNT, COLORS, PATTERN_REPEAT,

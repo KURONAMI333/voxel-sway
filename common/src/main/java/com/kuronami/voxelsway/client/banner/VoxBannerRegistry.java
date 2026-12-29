@@ -1,5 +1,6 @@
 package com.kuronami.voxelsway.client.banner;
 
+import com.kuronami.revox.api.ReVoxQuality;
 import com.kuronami.revox.core.budget.BudgetManager;
 import com.kuronami.revox.core.budget.BudgetManager.LodTier;
 import com.kuronami.revox.core.grid.VoxelField;
@@ -11,8 +12,12 @@ import com.kuronami.revox.core.sim.SimInput;
 import com.kuronami.revox.impl.client.ReVoxEngine;
 import com.kuronami.voxelsway.client.VoxelSwayClientRuntime;
 import com.kuronami.voxelsway.client.config.VoxelSwayConfigState;
+import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.Iterator;
+import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import net.minecraft.client.Minecraft;
@@ -40,7 +45,7 @@ public final class VoxBannerRegistry {
         final BakedVoxelMesh colorMesh = new BakedVoxelMesh();
         final BakedVoxelMesh shadowMesh = new BakedVoxelMesh();
         final SimInput in = new SimInput();
-        final long instanceHash;
+        final int instanceHash;
         float rotDeg;
         boolean isWall;
         boolean simulatedOnce;
@@ -50,7 +55,7 @@ public final class VoxBannerRegistry {
 
         Entry(BlockPos pos) {
             this.pos = pos;
-            this.instanceHash = ((long) pos.hashCode() * 0x9E3779B97F4A7C15L) | 1L;
+            this.instanceHash = mixHash(pos);
         }
 
         void syncFrom(BannerBlockEntity banner, BlockState state) {
@@ -89,10 +94,17 @@ public final class VoxBannerRegistry {
             in.dt = step;
             VoxelSwayClientRuntime.fillEnvironment(level, pos.getX() + 0.5, pos.getY() + 1.0,
                     pos.getZ() + 0.5, timeSec, in);
-            Player nearest = level.getNearestPlayer(pos.getX() + 0.5, pos.getY() + 1.0, pos.getZ() + 0.5,
-                    4.0, false);
-            if (nearest != null) {
-                in.setPlayer(nearest.getX(), nearest.getY() + 1.0, nearest.getZ(), true);
+            if (ReVoxEngine.playerPush()) {
+                Player nearest = level.getNearestPlayer(pos.getX() + 0.5, pos.getY() + 1.0, pos.getZ() + 0.5,
+                        4.0, false);
+                if (nearest != null) {
+                    in.setPlayer(nearest.getX() - pos.getX(),
+                            nearest.getY() + 0.9 - pos.getY(),
+                            nearest.getZ() - pos.getZ(),
+                            true);
+                } else {
+                    in.clearPlayer();
+                }
             } else {
                 in.clearPlayer();
             }
@@ -134,41 +146,101 @@ public final class VoxBannerRegistry {
     }
 
     public static void tick(Minecraft mc, ClientLevel level, double timeSec, double dt, long simTick) {
+        ReVoxQuality quality = ReVoxEngine.qualityPreset();
+        int maxBanners = quality.maxBanners();
+        if (!VoxelSwayConfigState.isBannersActive() || maxBanners <= 0) {
+            BANNERS.clear();
+            PENDING.clear();
+            return;
+        }
+
+        Set<BlockPos> drainedPending = new HashSet<>();
         BlockPos pending;
         while ((pending = PENDING.poll()) != null) {
-            BANNERS.computeIfAbsent(pending, Entry::new);
+            drainedPending.add(pending);
         }
+
         Iterator<Map.Entry<BlockPos, Entry>> it = BANNERS.entrySet().iterator();
         while (it.hasNext()) {
             Map.Entry<BlockPos, Entry> mapEntry = it.next();
             BlockPos pos = mapEntry.getKey();
-            Entry e = mapEntry.getValue();
-            if (!level.isLoaded(pos) || !(level.getBlockEntity(pos) instanceof BannerBlockEntity banner)) {
-                it.remove();
-                continue;
-            }
-            BlockState state = banner.getBlockState();
-            boolean standing = state.getBlock() instanceof BannerBlock;
-            if (!standing && !state.hasProperty(WallBannerBlock.FACING)) {
+            if (!isValidBanner(level, pos)) {
                 it.remove();
                 continue;
             }
             double distSq = squaredDistance(mc, pos);
-            if (!VoxelSwayConfigState.isBannersActive() || distSq > 128.0 * 128.0) {
-                it.remove();
-                continue;
-            }
-            LodTier tier = BudgetManager.classifyLod(distSq, ReVoxEngine.qualityPreset(), true);
+            LodTier tier = BudgetManager.classifyLod(distSq, quality, true);
             if (tier == LodTier.VANILLA_FALLBACK) {
                 it.remove();
+            }
+        }
+
+        if (BANNERS.size() > maxBanners) {
+            List<BlockPos> sorted = new ArrayList<>(BANNERS.keySet());
+            sorted.sort((a, b) -> Double.compare(squaredDistance(mc, a), squaredDistance(mc, b)));
+            for (int i = maxBanners; i < sorted.size(); i++) {
+                BANNERS.remove(sorted.get(i));
+            }
+        }
+
+        for (BlockPos candidate : drainedPending) {
+            if (BANNERS.containsKey(candidate) || !isValidBanner(level, candidate)) {
                 continue;
             }
-            if (!BudgetManager.shouldSimulateThisTick(simTick, (int) e.instanceHash, tier)) {
+            double distSq = squaredDistance(mc, candidate);
+            if (BudgetManager.classifyLod(distSq, quality, true) == LodTier.VANILLA_FALLBACK) {
                 continue;
             }
-            e.syncFrom(banner, state);
+            if (BANNERS.size() >= maxBanners) {
+                BlockPos farthest = null;
+                double farthestDistSq = -1.0;
+                for (BlockPos existing : BANNERS.keySet()) {
+                    double d = squaredDistance(mc, existing);
+                    if (d > farthestDistSq) {
+                        farthestDistSq = d;
+                        farthest = existing;
+                    }
+                }
+                if (farthest == null || farthestDistSq <= distSq) {
+                    continue;
+                }
+                BANNERS.remove(farthest);
+            }
+            BANNERS.put(candidate, new Entry(candidate));
+        }
+
+        for (Map.Entry<BlockPos, Entry> mapEntry : BANNERS.entrySet()) {
+            BlockPos pos = mapEntry.getKey();
+            Entry e = mapEntry.getValue();
+            if (!(level.getBlockEntity(pos) instanceof BannerBlockEntity banner)) {
+                continue;
+            }
+            double distSq = squaredDistance(mc, pos);
+            LodTier tier = BudgetManager.classifyLod(distSq, quality, true);
+            if (e.simulatedOnce && !BudgetManager.shouldSimulateThisTick(simTick, e.instanceHash, tier)) {
+                continue;
+            }
+            e.syncFrom(banner, banner.getBlockState());
             e.simulate(level, timeSec, dt, tier);
         }
+    }
+
+    private static boolean isValidBanner(ClientLevel level, BlockPos pos) {
+        if (!level.isLoaded(pos) || !(level.getBlockEntity(pos) instanceof BannerBlockEntity banner)) {
+            return false;
+        }
+        BlockState state = banner.getBlockState();
+        return (state.getBlock() instanceof BannerBlock) || state.hasProperty(WallBannerBlock.FACING);
+    }
+
+    private static int mixHash(BlockPos pos) {
+        long h = pos.asLong();
+        h ^= (h >>> 33);
+        h *= 0xff51afd7ed558ccdL;
+        h ^= (h >>> 33);
+        h *= 0xc4ceb9fe1a85ec53L;
+        h ^= (h >>> 33);
+        return (int) (h ^ (h >>> 32));
     }
 
     public static void clear() {

@@ -1,7 +1,7 @@
 package com.kuronami.voxelsway.neoforge;
 
 import com.kuronami.voxelsway.client.config.VoxelSwayConfigState;
-import com.kuronami.voxelsway.client.pendulum.HangingPendulumDetector;
+import com.kuronami.voxelsway.client.pendulum.VoxPendulumService;
 import java.util.List;
 import net.minecraft.client.renderer.RenderType;
 import net.minecraft.client.renderer.block.model.BakedQuad;
@@ -31,7 +31,7 @@ public final class HangingPendulumNeoModel extends BakedModelWrapper<BakedModel>
     @Override
     public ModelData getModelData(BlockAndTintGetter level, BlockPos pos, BlockState state, ModelData data) {
         if (VoxelSwayConfigState.isHangingChainsAndLanternsActive()
-                && HangingPendulumDetector.isFreeHanging(level, pos)) {
+                && VoxPendulumService.isDynamicBlock(pos)) {
             return data.derive().with(HIDE_STATIC, Boolean.TRUE).build();
         }
         return super.getModelData(level, pos, state, data);

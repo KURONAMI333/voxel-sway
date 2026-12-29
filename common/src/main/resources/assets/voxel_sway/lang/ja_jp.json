@@ -1,7 +1,9 @@
 {
   "voxel_sway.configuration.title": "Voxel Sway 設定",
   "voxel_sway.configuration.section.voxel_sway.client.toml": "Voxel Sway",
+  "voxel_sway.configuration.section.voxel.sway.client.toml": "Voxel Sway",
   "voxel_sway.configuration.section.voxel_sway.client.toml.title": "Voxel Sway 機能設定",
+  "voxel_sway.configuration.section.voxel.sway.client.toml.title": "Voxel Sway 機能設定",
   "voxel_sway.configuration.banners": "バニラの旗",
   "voxel_sway.configuration.banners.tooltip": "立て旗と壁掛け旗を 1/16 ボクセル化し、風やエンティティの押し出しで揺らします（自動は Physics Mod / Banner Physics に譲ります）。",
   "voxel_sway.configuration.captainHeadBanners": "襲撃隊の大将の頭旗",

@@ -12,8 +12,10 @@ import net.minecraft.client.renderer.LightTexture;
 import net.minecraft.client.renderer.MultiBufferSource;
 import net.minecraft.client.renderer.entity.EntityRenderer;
 import net.minecraft.core.BlockPos;
+import net.minecraft.util.Mth;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.level.Level;
+import net.minecraft.world.phys.Vec3;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
@@ -31,6 +33,9 @@ public abstract class EntityRendererMixin<T extends Entity> {
     private <E extends Entity> void voxelsway$renderLeash(
             T entity, float partialTick, PoseStack poseStack, MultiBufferSource bufferSource,
             E holder, CallbackInfo ci) {
+        if (poseStack.last().pose().determinant() <= 0.0f) {
+            return;
+        }
         if (!VoxelSwayConfigState.isLeashesActive()) {
             return;
         }
@@ -44,6 +49,14 @@ public abstract class EntityRendererMixin<T extends Entity> {
             return;
         }
 
+        double d0 = (double) (entity.getPreciseBodyRotation(partialTick) * (float) (Math.PI / 180.0)) + (Math.PI / 2);
+        Vec3 offset = entity.getLeashOffset(partialTick);
+        double d1 = Math.cos(d0) * offset.z + Math.sin(d0) * offset.x;
+        double d2 = Math.sin(d0) * offset.z - Math.cos(d0) * offset.x;
+        double anchorX = Mth.lerp(partialTick, entity.xo, entity.getX()) + d1;
+        double anchorY = Mth.lerp(partialTick, entity.yo, entity.getY()) + offset.y;
+        double anchorZ = Mth.lerp(partialTick, entity.zo, entity.getZ()) + d2;
+
         BlockPos lightPos = BlockPos.containing(entity.getEyePosition(partialTick));
         int packedLight = entity.level().hasChunkAt(lightPos)
                 ? LevelRenderer.getLightColor(entity.level(), lightPos)
@@ -51,10 +64,12 @@ public abstract class EntityRendererMixin<T extends Entity> {
 
         PoseStack identity = new PoseStack();
         if (shadowPass) {
-            VoxelSwayClientRuntime.submitWorldShadow(mesh, identity.last(), bufferSource, packedLight);
+            VoxelSwayClientRuntime.submitAnchoredShadow(mesh, identity.last(), bufferSource, packedLight,
+                    anchorX, anchorY, anchorZ);
         } else {
             boolean isNether = entity.level().dimension() == Level.NETHER;
-            VoxelSwayClientRuntime.submitWorldMesh(mesh, identity.last(), bufferSource, packedLight, isNether);
+            VoxelSwayClientRuntime.submitAnchoredMesh(mesh, identity.last(), bufferSource, packedLight, isNether,
+                    anchorX, anchorY, anchorZ);
         }
         ci.cancel();
     }

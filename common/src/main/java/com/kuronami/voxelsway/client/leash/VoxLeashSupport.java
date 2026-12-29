@@ -3,9 +3,13 @@ package com.kuronami.voxelsway.client.leash;
 import com.kuronami.revox.core.mesh.BakedVoxelMesh;
 import com.kuronami.revox.core.raster.LineVoxelizer;
 import com.kuronami.revox.core.sim.RopeSolver;
+import com.kuronami.revox.impl.client.ReVoxEngine;
 import com.kuronami.voxelsway.client.VoxelSwayClientRuntime;
 import com.kuronami.voxelsway.client.config.VoxelSwayConfigState;
+import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.Iterator;
+import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import net.minecraft.client.Minecraft;
@@ -16,7 +20,8 @@ import net.minecraft.world.phys.Vec3;
 
 /**
  * Voxelized entity leashes: a 16-node {@link RopeSolver} runs during the client tick for each
- * leash pair within 48 blocks, and the result is rasterized with {@link LineVoxelizer}.
+ * leash pair within 48 blocks (anchor-relative around {@code (0, 0, 0)}), and the result is
+ * rasterized with {@link LineVoxelizer}.
  */
 public final class VoxLeashSupport {
 
@@ -34,6 +39,10 @@ public final class VoxLeashSupport {
         long lastTick;
     }
 
+    private record Candidate(long key, double x0, double y0, double z0,
+                             double x1, double y1, double z1, double distSqToPlayer) {
+    }
+
     private static final Map<Long, Entry> LEASHES = new ConcurrentHashMap<>();
     private static final LineVoxelizer LINE_VOXELIZER = new LineVoxelizer();
 
@@ -48,11 +57,17 @@ public final class VoxLeashSupport {
         LEASHES.clear();
     }
 
+    public static int activeCount() {
+        return LEASHES.size();
+    }
+
     public static void tick(Minecraft mc, ClientLevel level, double timeSec, double dt, long simTick) {
-        if (!VoxelSwayConfigState.isLeashesActive()) {
+        int maxRopes = ReVoxEngine.qualityPreset().maxRopes();
+        if (!VoxelSwayConfigState.isLeashesActive() || maxRopes <= 0) {
             LEASHES.clear();
             return;
         }
+        List<Candidate> candidates = new ArrayList<>();
         for (Entity entity : level.entitiesForRendering()) {
             if (!(entity instanceof Leashable leashable)) {
                 continue;
@@ -78,11 +93,21 @@ public final class VoxLeashSupport {
             if (dx * dx + dy * dy + dz * dz > MAX_DISTANCE * MAX_DISTANCE) {
                 continue;
             }
-            long k = key(holder, entity);
-            Entry e = LEASHES.computeIfAbsent(k, ignored -> new Entry());
+            double distSq = mc.player != null ? entity.distanceToSqr(mc.player) : 0.0;
+            candidates.add(new Candidate(key(holder, entity), x0, y0, z0, x1, y1, z1, distSq));
+        }
+        if (candidates.size() > maxRopes) {
+            candidates.sort(Comparator.comparingDouble(Candidate::distSqToPlayer));
+        }
+        int limit = Math.min(maxRopes, candidates.size());
+        for (int i = 0; i < limit; i++) {
+            Candidate c = candidates.get(i);
+            Entry e = LEASHES.computeIfAbsent(c.key(), ignored -> new Entry());
             float[] wind = VoxelSwayClientRuntime.sampleWind(level,
-                    (x0 + x1) * 0.5, (y0 + y1) * 0.5, (z0 + z1) * 0.5, timeSec);
-            e.solver.step(x0, y0, z0, x1, y1, z1, wind[0], wind[1], wind[2], timeSec, dt, SLACK_FACTOR);
+                    (c.x0() + c.x1()) * 0.5, (c.y0() + c.y1()) * 0.5, (c.z0() + c.z1()) * 0.5, timeSec);
+            e.solver.step(0.0, 0.0, 0.0,
+                    c.x1() - c.x0(), c.y1() - c.y0(), c.z1() - c.z0(),
+                    wind[0], wind[1], wind[2], timeSec, dt, SLACK_FACTOR);
             if (!e.meshedOnce || e.solver.wasStableChanged()) {
                 LINE_VOXELIZER.meshPolyline(e.solver.positions(), NODE_COUNT, COLORS, PATTERN_REPEAT,
                         e.colorMesh, e.shadowMesh);
