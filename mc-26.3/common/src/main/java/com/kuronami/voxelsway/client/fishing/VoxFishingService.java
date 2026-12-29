@@ -24,6 +24,8 @@ import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.entity.projectile.FishingHook;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
+import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.material.FluidState;
 import net.minecraft.world.phys.Vec3;
 import net.minecraft.world.phys.shapes.VoxelShape;
 
@@ -37,7 +39,12 @@ public final class VoxFishingService {
     public static final int NODE_COUNT = 16;
     private static final double SLACK_FACTOR = 1.012;
     private static final double TERRAIN_CLEARANCE = 0.0625;
-    private static final double MAX_CLAMP_RISE = 0.75;
+    private static final double MAX_CLAMP_RISE = 1.25;
+    private static final double MAX_HORIZONTAL_SWAY = 0.35;
+    private static final double MAX_SAG_CLAMP = 0.45;
+    private static final double SAG_CHORD_RATIO = 0.06;
+    private static final double MIN_ENDPOINT_CLEARANCE = 0.04;
+    private static final double MAX_UPWARD_ARC = 0.15;
     private static final int[] COLORS = { 0xFF1E1E1E, 0xFF282828 };
     private static final int PATTERN_REPEAT = 2;
 
@@ -129,12 +136,15 @@ public final class VoxFishingService {
                     (c.hand().y + c.bobber().y) * 0.5,
                     (c.hand().z + c.bobber().z) * 0.5,
                     timeSec);
+            double endX = c.hand().x - c.bobber().x;
+            double endY = c.hand().y - c.bobber().y;
+            double endZ = c.hand().z - c.bobber().z;
             e.solver.step(0.0, 0.0, 0.0,
-                    c.hand().x - c.bobber().x,
-                    c.hand().y - c.bobber().y,
-                    c.hand().z - c.bobber().z,
+                    endX, endY, endZ,
                     wind[0], wind[1], wind[2], timeSec, dt, SLACK_FACTOR);
-            boolean anyClamped = clampToTerrain(level, c.bobber().x, c.bobber().y, c.bobber().z,
+            boolean anyClamped = shapeAndClampFishingLine(level,
+                    c.bobber().x, c.bobber().y, c.bobber().z,
+                    endX, endY, endZ,
                     e.solver.positions(), e.clamped);
             boolean clampChanged = hasClampChanged(anyClamped, e.lastAnyClamped, e.clamped, e.lastMeshed);
             if (!e.meshedOnce || e.solver.wasStableChanged() || clampChanged) {
@@ -154,38 +164,76 @@ public final class VoxFishingService {
         }
     }
 
-    private static boolean clampToTerrain(ClientLevel level, double anchorX, double anchorY, double anchorZ,
-                                          double[] pts, double[] clamped) {
+    private static boolean shapeAndClampFishingLine(ClientLevel level,
+                                                      double anchorX, double anchorY, double anchorZ,
+                                                      double endX, double endY, double endZ,
+                                                      double[] pts, double[] clamped) {
         System.arraycopy(pts, 0, clamped, 0, NODE_COUNT * 3);
-        boolean anyClamped = false;
+        double chord = Math.sqrt(endX * endX + endY * endY + endZ * endZ);
+        double sagAmplitude = Math.min(MAX_SAG_CLAMP, chord * SAG_CHORD_RATIO);
+        double floorY = Math.min(0.0, endY) + MIN_ENDPOINT_CLEARANCE;
+        boolean anyModified = false;
         for (int i = 1; i < NODE_COUNT - 1; i++) {
             int k = i * 3;
-            double wx = anchorX + pts[k];
-            double wy = anchorY + pts[k + 1];
-            double wz = anchorZ + pts[k + 2];
-            double clampedWy = wy;
+            double t = (double) i / (NODE_COUNT - 1);
+            double linX = endX * t;
+            double linY = endY * t;
+            double linZ = endZ * t;
+
+            double dx = pts[k] - linX;
+            double dz = pts[k + 2] - linZ;
+            double maxSway = MAX_HORIZONTAL_SWAY * Math.sin(Math.PI * t);
+            double horizSq = dx * dx + dz * dz;
+            if (horizSq > maxSway * maxSway && horizSq > 1e-12) {
+                double scale = maxSway / Math.sqrt(horizSq);
+                dx *= scale;
+                dz *= scale;
+            }
+            double relX = linX + dx;
+            double relZ = linZ + dz;
+
+            double maxSag = sagAmplitude * 4.0 * t * (1.0 - t);
+            double minAllowedY = Math.max(floorY, linY - maxSag);
+            double relY = Math.max(pts[k + 1], minAllowedY);
+            relY = Math.min(relY, linY + MAX_UPWARD_ARC);
+
+            double wx = anchorX + relX;
+            double wy = anchorY + relY;
+            double wz = anchorZ + relZ;
             BlockPos bp = BlockPos.containing(wx, wy, wz);
-            VoxelShape shape = level.getBlockState(bp).getCollisionShape(level, bp);
-            if (!shape.isEmpty()) {
-                double top = bp.getY() + shape.max(Direction.Axis.Y) + TERRAIN_CLEARANCE;
-                if (top > clampedWy && (top - wy) <= MAX_CLAMP_RISE) {
-                    clampedWy = top;
-                }
-            }
-            BlockPos bpBelow = bp.below();
-            VoxelShape shapeBelow = level.getBlockState(bpBelow).getCollisionShape(level, bpBelow);
-            if (!shapeBelow.isEmpty()) {
-                double topBelow = bpBelow.getY() + shapeBelow.max(Direction.Axis.Y) + TERRAIN_CLEARANCE;
-                if (topBelow > clampedWy && (topBelow - wy) <= MAX_CLAMP_RISE) {
-                    clampedWy = topBelow;
-                }
-            }
-            if (clampedWy > wy) {
-                clamped[k + 1] = clampedWy - anchorY;
-                anyClamped = true;
+            double clampedWy = raiseAboveSurface(level, bp, wy, wy);
+            clampedWy = raiseAboveSurface(level, bp.below(), wy, clampedWy);
+            double finalRelY = clampedWy - anchorY;
+
+            clamped[k] = relX;
+            clamped[k + 1] = finalRelY;
+            clamped[k + 2] = relZ;
+            if (Math.abs(relX - pts[k]) > 1e-9
+                    || Math.abs(finalRelY - pts[k + 1]) > 1e-9
+                    || Math.abs(relZ - pts[k + 2]) > 1e-9) {
+                anyModified = true;
             }
         }
-        return anyClamped;
+        return anyModified;
+    }
+
+    private static double raiseAboveSurface(ClientLevel level, BlockPos pos, double baseWy, double clampedWy) {
+        BlockState state = level.getBlockState(pos);
+        VoxelShape shape = state.getCollisionShape(level, pos);
+        if (!shape.isEmpty()) {
+            double top = pos.getY() + shape.max(Direction.Axis.Y) + TERRAIN_CLEARANCE;
+            if (top > clampedWy && (top - baseWy) <= MAX_CLAMP_RISE) {
+                clampedWy = top;
+            }
+        }
+        FluidState fluid = state.getFluidState();
+        if (!fluid.isEmpty()) {
+            double fluidTop = pos.getY() + fluid.getHeight(level, pos) + TERRAIN_CLEARANCE;
+            if (fluidTop > clampedWy && (fluidTop - baseWy) <= MAX_CLAMP_RISE) {
+                clampedWy = fluidTop;
+            }
+        }
+        return clampedWy;
     }
 
     private static boolean hasClampChanged(boolean anyClamped, boolean lastAnyClamped,
@@ -197,8 +245,10 @@ public final class VoxFishingService {
             return false;
         }
         for (int i = 1; i < NODE_COUNT - 1; i++) {
-            int k = i * 3 + 1;
-            if (Math.abs(clamped[k] - lastMeshed[k]) > 1e-4) {
+            int k = i * 3;
+            if (Math.abs(clamped[k] - lastMeshed[k]) > 1e-4
+                    || Math.abs(clamped[k + 1] - lastMeshed[k + 1]) > 1e-4
+                    || Math.abs(clamped[k + 2] - lastMeshed[k + 2]) > 1e-4) {
                 return true;
             }
         }

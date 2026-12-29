@@ -24,6 +24,7 @@ import java.util.concurrent.ConcurrentLinkedQueue;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
 import net.minecraft.core.Holder;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.DyeColor;
@@ -50,6 +51,8 @@ public final class VoxBannerRegistry {
         final int instanceHash;
         float rotDeg;
         boolean isWall;
+        int wallNormalX;
+        int wallNormalZ;
         boolean simulatedOnce;
         int[] pattern = new int[0];
         int patternW;
@@ -64,10 +67,15 @@ public final class VoxBannerRegistry {
             boolean standing = state.getBlock() instanceof BannerBlock;
             if (standing) {
                 this.isWall = false;
+                this.wallNormalX = 0;
+                this.wallNormalZ = 0;
                 this.rotDeg = RotationSegment.convertToDegrees(state.getValue(BannerBlock.ROTATION));
             } else {
                 this.isWall = true;
-                this.rotDeg = state.getValue(WallBannerBlock.FACING).toYRot();
+                Direction facing = state.getValue(WallBannerBlock.FACING);
+                this.wallNormalX = facing.getStepX();
+                this.wallNormalZ = facing.getStepZ();
+                this.rotDeg = facing.toYRot();
             }
             DyeColor base = banner.getBaseColor();
             List<Pair<Holder<BannerPattern>, DyeColor>> patterns = banner.getPatterns();
@@ -96,6 +104,9 @@ public final class VoxBannerRegistry {
             in.dt = step;
             VoxelSwayClientRuntime.fillEnvironment(level, pos.getX() + 0.5, pos.getY() + 1.0,
                     pos.getZ() + 0.5, timeSec, in);
+            if (isWall) {
+                deflectWallWind(in, wallNormalX, wallNormalZ);
+            }
             if (ReVoxEngine.playerPush()) {
                 Player nearest = level.getNearestPlayer(pos.getX() + 0.5, pos.getY() + 1.0, pos.getZ() + 0.5,
                         4.0, false);
@@ -114,6 +125,22 @@ public final class VoxBannerRegistry {
             QUAD_VOXELIZER.rasterize(cloth, pattern, patternW, patternH, field, isWall, rotDeg, true);
             VOXEL_MESHER.meshWithShadow(field, colorMesh, shadowMesh);
             simulatedOnce = true;
+        }
+
+        private static void deflectWallWind(SimInput in, int normalX, int normalZ) {
+            float dot = in.windX * normalX + in.windZ * normalZ;
+            if (dot < 0.0f) {
+                in.windX -= dot * normalX;
+                in.windZ -= dot * normalZ;
+                float lift = Math.min(0.45f, Math.max(0.18f, -dot * 0.15f));
+                in.windX += normalX * lift;
+                in.windZ += normalZ * lift;
+            }
+            float wxN = in.windX * normalX + in.windZ * normalZ;
+            float tx = in.windX - wxN * normalX;
+            float tz = in.windZ - wxN * normalZ;
+            in.windX = wxN * normalX + tx * 0.65f;
+            in.windZ = wxN * normalZ + tz * 0.65f;
         }
     }
 
