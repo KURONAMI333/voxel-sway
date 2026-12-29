@@ -14,10 +14,13 @@ import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
 import net.minecraft.util.Mth;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.Mob;
 import net.minecraft.world.phys.Vec3;
+import net.minecraft.world.phys.shapes.VoxelShape;
 
 /**
  * Voxelized entity leashes: a 16-node {@link RopeSolver} runs during the client tick for each
@@ -28,7 +31,9 @@ public final class VoxLeashSupport {
 
     public static final int NODE_COUNT = 16;
     public static final double MAX_DISTANCE = 48.0;
-    private static final double SLACK_FACTOR = 1.08;
+    private static final double SLACK_FACTOR = 1.018;
+    private static final double TERRAIN_CLEARANCE = 0.0625;
+    private static final double MAX_CLAMP_RISE = 0.75;
     private static final int[] COLORS = { 0xFF80664D, 0xFF594736 };
     private static final int PATTERN_REPEAT = 2;
 
@@ -36,6 +41,9 @@ public final class VoxLeashSupport {
         final RopeSolver solver = new RopeSolver(NODE_COUNT);
         final BakedVoxelMesh colorMesh = new BakedVoxelMesh();
         final BakedVoxelMesh shadowMesh = new BakedVoxelMesh();
+        final double[] clamped = new double[NODE_COUNT * 3];
+        final double[] lastMeshed = new double[NODE_COUNT * 3];
+        boolean lastAnyClamped;
         boolean meshedOnce;
         long lastTick;
     }
@@ -109,9 +117,14 @@ public final class VoxLeashSupport {
             e.solver.step(0.0, 0.0, 0.0,
                     c.x1() - c.x0(), c.y1() - c.y0(), c.z1() - c.z0(),
                     wind[0], wind[1], wind[2], timeSec, dt, SLACK_FACTOR);
-            if (!e.meshedOnce || e.solver.wasStableChanged()) {
-                LINE_VOXELIZER.meshPolyline(e.solver.positions(), NODE_COUNT, COLORS, PATTERN_REPEAT,
+            boolean anyClamped = clampToTerrain(level, c.x0(), c.y0(), c.z0(),
+                    e.solver.positions(), e.clamped);
+            boolean clampChanged = hasClampChanged(anyClamped, e.lastAnyClamped, e.clamped, e.lastMeshed);
+            if (!e.meshedOnce || e.solver.wasStableChanged() || clampChanged) {
+                LINE_VOXELIZER.meshPolyline(e.clamped, NODE_COUNT, COLORS, PATTERN_REPEAT,
                         e.colorMesh, e.shadowMesh);
+                System.arraycopy(e.clamped, 0, e.lastMeshed, 0, NODE_COUNT * 3);
+                e.lastAnyClamped = anyClamped;
                 e.meshedOnce = true;
             }
             e.lastTick = simTick;
@@ -122,6 +135,57 @@ public final class VoxLeashSupport {
                 it.remove();
             }
         }
+    }
+
+    private static boolean clampToTerrain(ClientLevel level, double anchorX, double anchorY, double anchorZ,
+                                          double[] pts, double[] clamped) {
+        System.arraycopy(pts, 0, clamped, 0, NODE_COUNT * 3);
+        boolean anyClamped = false;
+        for (int i = 1; i < NODE_COUNT - 1; i++) {
+            int k = i * 3;
+            double wx = anchorX + pts[k];
+            double wy = anchorY + pts[k + 1];
+            double wz = anchorZ + pts[k + 2];
+            double clampedWy = wy;
+            BlockPos bp = BlockPos.containing(wx, wy, wz);
+            VoxelShape shape = level.getBlockState(bp).getCollisionShape(level, bp);
+            if (!shape.isEmpty()) {
+                double top = bp.getY() + shape.max(Direction.Axis.Y) + TERRAIN_CLEARANCE;
+                if (top > clampedWy && (top - wy) <= MAX_CLAMP_RISE) {
+                    clampedWy = top;
+                }
+            }
+            BlockPos bpBelow = bp.below();
+            VoxelShape shapeBelow = level.getBlockState(bpBelow).getCollisionShape(level, bpBelow);
+            if (!shapeBelow.isEmpty()) {
+                double topBelow = bpBelow.getY() + shapeBelow.max(Direction.Axis.Y) + TERRAIN_CLEARANCE;
+                if (topBelow > clampedWy && (topBelow - wy) <= MAX_CLAMP_RISE) {
+                    clampedWy = topBelow;
+                }
+            }
+            if (clampedWy > wy) {
+                clamped[k + 1] = clampedWy - anchorY;
+                anyClamped = true;
+            }
+        }
+        return anyClamped;
+    }
+
+    private static boolean hasClampChanged(boolean anyClamped, boolean lastAnyClamped,
+                                           double[] clamped, double[] lastMeshed) {
+        if (anyClamped != lastAnyClamped) {
+            return true;
+        }
+        if (!anyClamped) {
+            return false;
+        }
+        for (int i = 1; i < NODE_COUNT - 1; i++) {
+            int k = i * 3 + 1;
+            if (Math.abs(clamped[k] - lastMeshed[k]) > 1e-4) {
+                return true;
+            }
+        }
+        return false;
     }
 
     public static BakedVoxelMesh getReadyMesh(Entity holder, Entity entity) {

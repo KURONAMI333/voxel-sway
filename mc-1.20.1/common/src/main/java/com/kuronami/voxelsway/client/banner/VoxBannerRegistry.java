@@ -64,10 +64,10 @@ public final class VoxBannerRegistry {
             boolean standing = state.getBlock() instanceof BannerBlock;
             if (standing) {
                 this.isWall = false;
-                this.rotDeg = -RotationSegment.convertToDegrees(state.getValue(BannerBlock.ROTATION));
+                this.rotDeg = RotationSegment.convertToDegrees(state.getValue(BannerBlock.ROTATION));
             } else {
                 this.isWall = true;
-                this.rotDeg = -state.getValue(WallBannerBlock.FACING).toYRot();
+                this.rotDeg = state.getValue(WallBannerBlock.FACING).toYRot();
             }
             DyeColor base = banner.getBaseColor();
             List<Pair<Holder<BannerPattern>, DyeColor>> patterns = banner.getPatterns();
