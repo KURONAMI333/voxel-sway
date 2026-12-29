@@ -88,11 +88,11 @@ public final class VoxFishingService {
         double d0 = Mth.sin(f);
         double d1 = Mth.cos(f);
         float scale = player.getScale();
-        double d2 = (double) i * 0.35 * (double) scale;
-        double d3 = 0.8 * (double) scale;
+        double d2 = (double) i * 0.38 * (double) scale;
+        double d3 = 0.90 * (double) scale;
         float f2 = player.isCrouching() ? -0.1875F : 0.0F;
         return player.getEyePosition(partialTick)
-                .add(-d1 * d2 - d0 * d3, (double) f2 - 0.45 * (double) scale, -d0 * d2 + d1 * d3);
+                .add(-d1 * d2 - d0 * d3, (double) f2 - 0.36 * (double) scale, -d0 * d2 + d1 * d3);
     }
 
     public static void tick(Minecraft mc, ClientLevel level, double timeSec, double dt, long simTick) {
@@ -180,9 +180,11 @@ public final class VoxFishingService {
             double linY = endY * t;
             double linZ = endZ * t;
 
-            double dx = pts[k] - linX;
-            double dz = pts[k + 2] - linZ;
-            double maxSway = MAX_HORIZONTAL_SWAY * Math.sin(Math.PI * t);
+            double tipDamp = t > 0.75 ? Math.max(0.0, (1.0 - t) / 0.25) : 1.0;
+
+            double dx = (pts[k] - linX) * tipDamp;
+            double dz = (pts[k + 2] - linZ) * tipDamp;
+            double maxSway = MAX_HORIZONTAL_SWAY * Math.sin(Math.PI * t) * tipDamp;
             double horizSq = dx * dx + dz * dz;
             if (horizSq > maxSway * maxSway && horizSq > 1e-12) {
                 double scale = maxSway / Math.sqrt(horizSq);
@@ -192,10 +194,11 @@ public final class VoxFishingService {
             double relX = linX + dx;
             double relZ = linZ + dz;
 
-            double maxSag = sagAmplitude * 4.0 * t * (1.0 - t);
+            double maxSag = sagAmplitude * 4.0 * t * (1.0 - t) * tipDamp;
             double minAllowedY = Math.max(floorY, linY - maxSag);
-            double relY = Math.max(pts[k + 1], minAllowedY);
-            relY = Math.min(relY, linY + MAX_UPWARD_ARC);
+            double dampedY = linY + (pts[k + 1] - linY) * tipDamp;
+            double relY = Math.max(dampedY, minAllowedY);
+            relY = Math.min(relY, linY + MAX_UPWARD_ARC * tipDamp);
 
             double wx = anchorX + relX;
             double wy = anchorY + relY;

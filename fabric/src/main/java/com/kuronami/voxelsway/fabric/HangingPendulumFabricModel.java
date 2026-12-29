@@ -1,7 +1,6 @@
 package com.kuronami.voxelsway.fabric;
 
-import com.kuronami.voxelsway.client.config.VoxelSwayConfigState;
-import com.kuronami.voxelsway.client.pendulum.VoxPendulumService;
+import com.kuronami.voxelsway.client.plant.DynamicBlockRegistry;
 import java.util.function.Supplier;
 import net.fabricmc.fabric.api.renderer.v1.model.ForwardingBakedModel;
 import net.fabricmc.fabric.api.renderer.v1.render.RenderContext;
@@ -29,8 +28,7 @@ public final class HangingPendulumFabricModel extends ForwardingBakedModel {
     @Override
     public void emitBlockQuads(BlockAndTintGetter blockView, BlockState state, BlockPos pos,
                                Supplier<RandomSource> randomSupplier, RenderContext context) {
-        if (VoxelSwayConfigState.isHangingChainsAndLanternsActive()
-                && VoxPendulumService.isDynamicBlock(pos)) {
+        if (DynamicBlockRegistry.isDynamicBlock(pos)) {
             return;
         }
         super.emitBlockQuads(blockView, state, pos, randomSupplier, context);

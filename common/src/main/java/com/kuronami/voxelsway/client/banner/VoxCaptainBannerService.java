@@ -75,11 +75,24 @@ public final class VoxCaptainBannerService {
             in.dt = step;
             in.clearPlayer();
             VoxelSwayClientRuntime.fillEnvironment(level, ex, ey, ez, timeSec, in);
+            float weatherScale = weatherWindScale(in.rain, in.thunder);
+            in.windX *= weatherScale;
+            in.windZ *= weatherScale;
 
             cloth.stepCape(in, 0.0, 0.0, 0.0, entity.yHeadRot, 0.0f, vxBps, vyBps, vzBps);
             QUAD_VOXELIZER.rasterize(cloth, pattern, patternW, patternH, field, false, 0.0f, false);
             VOXEL_MESHER.meshWithShadow(field, colorMesh, shadowMesh);
             simulatedOnce = true;
+        }
+
+        private static float weatherWindScale(float rain, float thunder) {
+            if (thunder >= 0.05f) {
+                return 1.0f + 0.15f * thunder;
+            }
+            if (rain >= 0.05f) {
+                return 0.65f + 0.35f * rain;
+            }
+            return 0.65f;
         }
     }
 

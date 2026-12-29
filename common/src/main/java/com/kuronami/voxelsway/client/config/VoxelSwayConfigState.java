@@ -19,6 +19,10 @@ public final class VoxelSwayConfigState {
     private static volatile boolean thirdPersonFishingLine = true;
     private static volatile boolean hangingChainsAndLanterns = true;
     private static volatile ToggleMode playerCapes = ToggleMode.AUTO;
+    private static volatile ToggleMode hangingPlants = ToggleMode.AUTO;
+    private static volatile ToggleMode underwaterPlants = ToggleMode.AUTO;
+    private static volatile ToggleMode cobwebs = ToggleMode.AUTO;
+    private static volatile ToggleMode foliageParting = ToggleMode.AUTO;
 
     private VoxelSwayConfigState() {
     }
@@ -49,6 +53,22 @@ public final class VoxelSwayConfigState {
         return playerCapes;
     }
 
+    public static ToggleMode hangingPlantsMode() {
+        return hangingPlants;
+    }
+
+    public static ToggleMode underwaterPlantsMode() {
+        return underwaterPlants;
+    }
+
+    public static ToggleMode cobwebsMode() {
+        return cobwebs;
+    }
+
+    public static ToggleMode foliagePartingMode() {
+        return foliageParting;
+    }
+
     public static void setBanners(ToggleMode mode) {
         banners = mode != null ? mode : ToggleMode.AUTO;
     }
@@ -75,6 +95,42 @@ public final class VoxelSwayConfigState {
 
     public static void setPlayerCapes(ToggleMode mode) {
         playerCapes = mode != null ? mode : ToggleMode.AUTO;
+    }
+
+    public static void setHangingPlants(ToggleMode mode) {
+        ToggleMode next = mode != null ? mode : ToggleMode.AUTO;
+        boolean changed = hangingPlants != next;
+        hangingPlants = next;
+        if (changed) {
+            requestLevelRendererRefresh();
+        }
+    }
+
+    public static void setUnderwaterPlants(ToggleMode mode) {
+        ToggleMode next = mode != null ? mode : ToggleMode.AUTO;
+        boolean changed = underwaterPlants != next;
+        underwaterPlants = next;
+        if (changed) {
+            requestLevelRendererRefresh();
+        }
+    }
+
+    public static void setCobwebs(ToggleMode mode) {
+        ToggleMode next = mode != null ? mode : ToggleMode.AUTO;
+        boolean changed = cobwebs != next;
+        cobwebs = next;
+        if (changed) {
+            requestLevelRendererRefresh();
+        }
+    }
+
+    public static void setFoliageParting(ToggleMode mode) {
+        ToggleMode next = mode != null ? mode : ToggleMode.AUTO;
+        boolean changed = foliageParting != next;
+        foliageParting = next;
+        if (changed) {
+            requestLevelRendererRefresh();
+        }
     }
 
     // ---------- resolved feature activation (AUTO degradation) ----------
@@ -123,6 +179,33 @@ public final class VoxelSwayConfigState {
             case AUTO -> !CompatModDetector.hasWaveyCapes()
                     && !CompatModDetector.hasPhysicsMod()
                     && !CompatModDetector.hasClothCloaks();
+        };
+    }
+
+    public static boolean isHangingPlantsActive() {
+        return isPhysicsToggleActive(hangingPlants);
+    }
+
+    public static boolean isUnderwaterPlantsActive() {
+        return isPhysicsToggleActive(underwaterPlants);
+    }
+
+    public static boolean isCobwebsActive() {
+        return isPhysicsToggleActive(cobwebs);
+    }
+
+    public static boolean isFoliagePartingActive() {
+        return isPhysicsToggleActive(foliageParting);
+    }
+
+    private static boolean isPhysicsToggleActive(ToggleMode mode) {
+        if (ReVoxEngine.qualityPreset() == ReVoxQuality.OFF) {
+            return false;
+        }
+        return switch (mode) {
+            case FORCE_ON -> true;
+            case OFF -> false;
+            case AUTO -> !CompatModDetector.hasPhysicsMod();
         };
     }
 

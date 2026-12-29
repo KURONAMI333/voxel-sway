@@ -12,6 +12,11 @@ import com.kuronami.voxelsway.client.cape.VoxCapeService;
 import com.kuronami.voxelsway.client.fishing.VoxFishingService;
 import com.kuronami.voxelsway.client.leash.VoxLeashSupport;
 import com.kuronami.voxelsway.client.pendulum.VoxPendulumService;
+import com.kuronami.voxelsway.client.plant.PlantTextureCache;
+import com.kuronami.voxelsway.client.plant.VoxCobwebService;
+import com.kuronami.voxelsway.client.plant.VoxFoliagePartingService;
+import com.kuronami.voxelsway.client.plant.VoxHangingPlantService;
+import com.kuronami.voxelsway.client.plant.VoxUnderwaterPlantService;
 import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.blaze3d.vertex.VertexConsumer;
 import net.minecraft.client.Minecraft;
@@ -61,6 +66,19 @@ public final class VoxelSwayClientRuntime {
         VoxFishingService.tick(mc, level, simTimeSec, 0.05, simTick);
         VoxPendulumService.tick(mc, level, simTimeSec, 0.05, simTick);
         VoxCapeService.tick(mc, level, simTimeSec, 0.05, simTick);
+        VoxHangingPlantService.tick(mc, level, simTimeSec, 0.05, simTick);
+        VoxUnderwaterPlantService.tick(mc, level, simTimeSec, 0.05, simTick);
+        VoxCobwebService.tick(mc, level, simTimeSec, 0.05, simTick);
+        VoxFoliagePartingService.tick(mc, level, simTimeSec, 0.05, simTick);
+    }
+
+    public static void renderWorldPass(PoseStack levelPoseStack, MultiBufferSource bufferSource,
+                                       ClientLevel level, Vec3 camPos) {
+        VoxPendulumService.render(levelPoseStack, bufferSource, level, camPos);
+        VoxHangingPlantService.render(levelPoseStack, bufferSource, level, camPos);
+        VoxUnderwaterPlantService.render(levelPoseStack, bufferSource, level, camPos);
+        VoxCobwebService.render(levelPoseStack, bufferSource, level, camPos);
+        VoxFoliagePartingService.render(levelPoseStack, bufferSource, level, camPos);
     }
 
     public static void onResourceReload() {
@@ -68,6 +86,7 @@ public final class VoxelSwayClientRuntime {
         BannerColorCache.clear();
         VoxPendulumService.clearTextures();
         VoxCapeService.clearTextures();
+        PlantTextureCache.clear();
     }
 
     private static void clearAll() {
@@ -77,6 +96,10 @@ public final class VoxelSwayClientRuntime {
         VoxFishingService.clear();
         VoxPendulumService.clear();
         VoxCapeService.clear();
+        VoxHangingPlantService.clear();
+        VoxUnderwaterPlantService.clear();
+        VoxCobwebService.clear();
+        VoxFoliagePartingService.clear();
     }
 
     public static double simTimeSec() {

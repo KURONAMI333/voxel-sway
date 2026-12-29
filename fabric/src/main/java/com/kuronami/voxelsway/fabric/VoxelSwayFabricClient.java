@@ -5,7 +5,7 @@ import com.kuronami.voxelsway.VoxelSwayConstants;
 import com.kuronami.voxelsway.client.VoxelSwayClientRuntime;
 import com.kuronami.voxelsway.client.banner.VoxBannerRenderer;
 import com.kuronami.voxelsway.client.fishing.VoxFishingHookRenderer;
-import com.kuronami.voxelsway.client.pendulum.VoxPendulumService;
+import com.kuronami.voxelsway.client.plant.DynamicBlockTargets;
 import fuzs.forgeconfigapiport.fabric.api.neoforge.v4.NeoForgeConfigRegistry;
 import fuzs.forgeconfigapiport.fabric.api.neoforge.v4.NeoForgeModConfigEvents;
 import fuzs.forgeconfigapiport.fabric.api.neoforge.v4.client.ConfigScreenFactoryRegistry;
@@ -22,14 +22,10 @@ import net.fabricmc.loader.api.FabricLoader;
 import net.minecraft.client.renderer.block.BlockModelShaper;
 import net.minecraft.client.renderer.blockentity.BlockEntityRenderers;
 import net.minecraft.client.resources.model.ModelResourceLocation;
-import net.minecraft.core.Direction;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.packs.PackType;
 import net.minecraft.server.packs.resources.ResourceManager;
 import net.minecraft.world.entity.EntityType;
-import net.minecraft.world.level.block.Blocks;
-import net.minecraft.world.level.block.ChainBlock;
-import net.minecraft.world.level.block.LanternBlock;
 import net.minecraft.world.level.block.entity.BlockEntityType;
 import net.minecraft.world.level.block.state.BlockState;
 import net.neoforged.fml.config.ModConfig;
@@ -80,7 +76,7 @@ public final class VoxelSwayFabricClient implements ClientModInitializer {
         }));
 
         ClientTickEvents.END_CLIENT_TICK.register(VoxelSwayClientRuntime::onClientTick);
-        WorldRenderEvents.AFTER_ENTITIES.register(ctx -> VoxPendulumService.render(
+        WorldRenderEvents.AFTER_ENTITIES.register(ctx -> VoxelSwayClientRuntime.renderWorldPass(
                 ctx.matrixStack(), ctx.consumers(), ctx.world(), ctx.camera().getPosition()));
 
         ResourceManagerHelper.get(PackType.CLIENT_RESOURCES).registerReloadListener(
@@ -99,20 +95,8 @@ public final class VoxelSwayFabricClient implements ClientModInitializer {
 
     private static Set<ModelResourceLocation> collectPendulumModelLocations() {
         Set<ModelResourceLocation> targets = new HashSet<>();
-        for (BlockState state : Blocks.CHAIN.getStateDefinition().getPossibleStates()) {
-            if (state.hasProperty(ChainBlock.AXIS) && state.getValue(ChainBlock.AXIS) == Direction.Axis.Y) {
-                targets.add(BlockModelShaper.stateToModelLocation(state));
-            }
-        }
-        for (BlockState state : Blocks.LANTERN.getStateDefinition().getPossibleStates()) {
-            if (state.hasProperty(LanternBlock.HANGING) && state.getValue(LanternBlock.HANGING)) {
-                targets.add(BlockModelShaper.stateToModelLocation(state));
-            }
-        }
-        for (BlockState state : Blocks.SOUL_LANTERN.getStateDefinition().getPossibleStates()) {
-            if (state.hasProperty(LanternBlock.HANGING) && state.getValue(LanternBlock.HANGING)) {
-                targets.add(BlockModelShaper.stateToModelLocation(state));
-            }
+        for (BlockState state : DynamicBlockTargets.collectWrappedBlockStates()) {
+            targets.add(BlockModelShaper.stateToModelLocation(state));
         }
         return targets;
     }
