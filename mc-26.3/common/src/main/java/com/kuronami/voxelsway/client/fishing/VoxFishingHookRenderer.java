@@ -148,7 +148,7 @@ public final class VoxFishingHookRenderer extends FishingHookRenderer {
             float dy = by - ay;
             float dz = bz - az;
             float len = (float) Math.sqrt(dx * dx + dy * dy + dz * dz);
-            if (len < 1e-5f) {
+            if (!(len > 1e-5f)) {
                 continue;
             }
             float invLen = 1.0f / len;
@@ -179,7 +179,7 @@ public final class VoxFishingHookRenderer extends FishingHookRenderer {
             float uy = dz * rx - dx * rz;
             float uz = dx * ry - dy * rx;
             float uLen = (float) Math.sqrt(ux * ux + uy * uy + uz * uz);
-            if (uLen < 1e-5f) {
+            if (!(uLen > 1e-5f)) {
                 continue;
             }
             ux /= uLen;

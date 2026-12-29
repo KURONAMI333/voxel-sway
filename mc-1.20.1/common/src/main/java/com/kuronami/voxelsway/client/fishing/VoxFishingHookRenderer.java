@@ -85,23 +85,23 @@ public final class VoxFishingHookRenderer extends FishingHookRenderer {
         double corrY = (actualHand.y - anchor.y) - pts[lastIdx + 1];
         double corrZ = (actualHand.z - anchor.z) - pts[lastIdx + 2];
 
-        PoseStack identity = new PoseStack();
-        PoseStack.Pose idPose = identity.last();
-        Matrix4f idMatrix = idPose.pose();
-        Matrix3f idNormal = idPose.normal();
+        PoseStack.Pose hookPose = poseStack.last();
+        Matrix4f hookMatrix = hookPose.pose();
+        Matrix3f hookNormal = hookPose.normal();
         VertexConsumer lineVc = bufferSource.getBuffer(LINE_RENDER_TYPE);
         int light = shadowPass ? LightTexture.FULL_BRIGHT : packedLight;
-        float baseX = (float) (anchor.x - camPos.x);
-        float baseY = (float) (anchor.y - camPos.y);
-        float baseZ = (float) (anchor.z - camPos.z);
+        float camOffX = (float) (anchor.x - camPos.x);
+        float camOffY = (float) (anchor.y - camPos.y);
+        float camOffZ = (float) (anchor.z - camPos.z);
 
-        emitThinRope(lineVc, idMatrix, idNormal, pts, VoxFishingService.NODE_COUNT,
-                baseX, baseY, baseZ, corrX, corrY, corrZ, light, shadowPass);
+        emitThinRope(lineVc, hookMatrix, hookNormal, pts, VoxFishingService.NODE_COUNT,
+                0.0f, 0.25f, 0.0f, camOffX, camOffY, camOffZ, corrX, corrY, corrZ, light, shadowPass);
     }
 
     static void emitThinRope(VertexConsumer vc, Matrix4f poseMatrix, Matrix3f normalMatrix,
                              double[] pts, int nodeCount,
                              float baseX, float baseY, float baseZ,
+                             float camOffX, float camOffY, float camOffZ,
                              double corrX, double corrY, double corrZ,
                              int packedLight, boolean shadowPass) {
         double invLast = 1.0 / (nodeCount - 1);
@@ -110,18 +110,24 @@ public final class VoxFishingHookRenderer extends FishingHookRenderer {
             double t1 = (i + 1) * invLast;
             int k0 = i * 3;
             int k1 = k0 + 3;
-            float ax = baseX + (float) (pts[k0] + corrX * t0);
-            float ay = baseY + (float) (pts[k0 + 1] + corrY * t0);
-            float az = baseZ + (float) (pts[k0 + 2] + corrZ * t0);
-            float bx = baseX + (float) (pts[k1] + corrX * t1);
-            float by = baseY + (float) (pts[k1 + 1] + corrY * t1);
-            float bz = baseZ + (float) (pts[k1 + 2] + corrZ * t1);
+            float rx0 = (float) (pts[k0] + corrX * t0);
+            float ry0 = (float) (pts[k0 + 1] + corrY * t0);
+            float rz0 = (float) (pts[k0 + 2] + corrZ * t0);
+            float rx1 = (float) (pts[k1] + corrX * t1);
+            float ry1 = (float) (pts[k1 + 1] + corrY * t1);
+            float rz1 = (float) (pts[k1 + 2] + corrZ * t1);
+            float ax = baseX + rx0;
+            float ay = baseY + ry0;
+            float az = baseZ + rz0;
+            float bx = baseX + rx1;
+            float by = baseY + ry1;
+            float bz = baseZ + rz1;
 
             float dx = bx - ax;
             float dy = by - ay;
             float dz = bz - az;
             float len = (float) Math.sqrt(dx * dx + dy * dy + dz * dz);
-            if (len < 1e-5f) {
+            if (!(len > 1e-5f)) {
                 continue;
             }
             float invLen = 1.0f / len;
@@ -152,7 +158,7 @@ public final class VoxFishingHookRenderer extends FishingHookRenderer {
             float uy = dz * rx - dx * rz;
             float uz = dx * ry - dy * rx;
             float uLen = (float) Math.sqrt(ux * ux + uy * uy + uz * uz);
-            if (uLen < 1e-5f) {
+            if (!(uLen > 1e-5f)) {
                 continue;
             }
             ux /= uLen;
@@ -163,8 +169,10 @@ public final class VoxFishingHookRenderer extends FishingHookRenderer {
             float vy = dz * ux - dx * uz;
             float vz = dx * uy - dy * ux;
 
-            float distA = (float) Math.sqrt(ax * ax + ay * ay + az * az);
-            float distB = (float) Math.sqrt(bx * bx + by * by + bz * bz);
+            float cax = camOffX + rx0, cay = camOffY + ry0, caz = camOffZ + rz0;
+            float cbx = camOffX + rx1, cby = camOffY + ry1, cbz = camOffZ + rz1;
+            float distA = (float) Math.sqrt(cax * cax + cay * cay + caz * caz);
+            float distB = (float) Math.sqrt(cbx * cbx + cby * cby + cbz * cbz);
             float hwA = Math.max(MIN_HALF_WIDTH, Math.min(HALF_WIDTH, distA * 0.0020f));
             float hwB = Math.max(MIN_HALF_WIDTH, Math.min(HALF_WIDTH, distB * 0.0020f));
 

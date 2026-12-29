@@ -798,7 +798,7 @@ public final class VoxFoliagePartingService {
                 || ENTRIES.isEmpty()) {
             return;
         }
-        double maxDistSq = 12.0 * 12.0;
+        double maxDistSq = 14.0 * 14.0;
         for (Entry e : ENTRIES.values()) {
             BakedVoxelMesh mesh;
             if (!e.resting && e.activeMeshedOnce) {
