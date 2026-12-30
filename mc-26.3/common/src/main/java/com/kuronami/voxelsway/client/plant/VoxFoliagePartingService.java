@@ -1,56 +1,40 @@
 package com.kuronami.voxelsway.client.plant;
 
 import com.kuronami.revox.api.ReVoxQuality;
-import com.kuronami.revox.core.grid.VoxelField;
-import com.kuronami.revox.core.mesh.BakedVoxelMesh;
-import com.kuronami.revox.core.mesh.VoxelMesher;
 import com.kuronami.revox.impl.client.ReVoxEngine;
 import com.kuronami.voxelsway.client.VoxelSwayClientRuntime;
-import com.kuronami.voxelsway.client.VoxelSwayClientRuntime.WorldPassBatch;
 import com.kuronami.voxelsway.client.config.VoxelSwayConfigState;
-import com.mojang.blaze3d.vertex.PoseStack;
-import com.mojang.blaze3d.vertex.VertexConsumer;
+import com.kuronami.voxelsway.client.model.StaticVoxelShellBuilder;
+import com.kuronami.voxelsway.client.plant.StackedShellRenderer.ShellBatch;
 import java.util.ArrayList;
-import java.util.Collections;
+import java.util.Arrays;
 import java.util.Comparator;
-import java.util.HashMap;
 import java.util.Iterator;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
-import net.minecraft.client.renderer.SubmitNodeCollector;
-import net.minecraft.client.renderer.rendertype.RenderTypes;
-import net.minecraft.client.renderer.texture.OverlayTexture;
 import net.minecraft.core.BlockPos;
-import net.minecraft.resources.Identifier;
 import net.minecraft.util.LightCoordsUtil;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.player.Player;
-import net.minecraft.world.level.block.Blocks;
-import net.minecraft.world.level.block.DoublePlantBlock;
 import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.block.state.properties.BlockStateProperties;
 import net.minecraft.world.level.block.state.properties.DoubleBlockHalf;
 import net.minecraft.world.level.chunk.ChunkAccess;
 import net.minecraft.world.level.chunk.LevelChunkSection;
 import net.minecraft.world.phys.Vec3;
 
 /**
- * Near-player grass, flower, and crop parting with a player-centered radius-hysteresis promotion
- * ring ({@code R_PROMOTE = 4.4B}, {@code R_DEMOTE = 6.4B}, scan stride {@code 1.8B}).
- *
- * <p>Untouched resting plants render as vanilla-identical 2-quad cutout crosses (4 quads for
- * {@code #} crops) grouped by block texture so there is zero visual seam at the promotion ring and
- * near-zero GPU cost; the instant a {@link LivingEntity} approaches within {@code 2.4B}, the plant
- * switches smoothly into a 1/16 3D voxel mesh that parts radially/tangentially and springs back
- * over 0.6..0.9s.</p>
+ * Near-player grass, flower, crop, sapling, mushroom, sugar cane (1..4 blocks), and auto-detected
+ * modded cross/crop parting with a player-centered radius-hysteresis promotion ring (MC 26.3).
  */
 public final class VoxFoliagePartingService {
 
+    private static final int MAX_SUGAR_CANE_BLOCKS = 4;
     private static final double PROMOTE_RADIUS = 4.4;
     private static final double DEMOTE_RADIUS = 6.4;
     private static final double PROMOTE_RADIUS_SQ = PROMOTE_RADIUS * PROMOTE_RADIUS;
@@ -68,53 +52,41 @@ public final class VoxFoliagePartingService {
     private static final double SPRING_DAMPING = 7.4;
     private static final double WAKE_TILT_EPSILON = 0.025;
     private static final double REST_EPSILON = 0.01;
-    private static final double REMESH_STEP_SQ = (0.65 / 16.0) * (0.65 / 16.0);
-    private static final int MAX_REST_CACHE_SIZE = 64;
+    private static final double HYSTERESIS_STEP = 0.60 / 16.0;
     private static final double EVICT_MARGIN_BLOCKS = 2.5;
     private static final long EVICT_GRACE_TICKS = 40L;
     private static final int MAX_EVICTIONS_PER_TICK = 4;
     private static final int ENTITY_POOL_CAP = 32;
-    private static final int MAX_RETIRING_CUTOUTS = 256;
-    // Vanilla cross.json spans [0.8..15.2]/16 with rescale:true (x sqrt(2) after 45 deg rot) => [0.05..0.95].
-    private static final float CROSS_MIN = 0.05f;
-    private static final float CROSS_MAX = 0.95f;
-    private static final float CROP_Y0 = -1.0f / 16.0f;
-    private static final float CROP_Y1 = 15.0f / 16.0f;
-
-    private record RestKey(BlockState lower, BlockState upper, int quantizedTint) {
-    }
-
-    private record RestPair(BakedVoxelMesh color, BakedVoxelMesh shadow) {
-    }
+    private static final int MAX_RETIRING_SHELLS = 256;
 
     private record Candidate(BlockPos pos, BlockState state, double distSq) {
     }
 
-    private record CutoutDraw(Identifier tex, float offX, float offY, float offZ,
-                              int tintRgb, int packedLight, boolean isCrop) {
+    private record SugarCaneColumn(BlockPos basePos, BlockState[] states) {
     }
 
-    private static final class RetiringCutout {
-        final Identifier lowerTex;
-        final Identifier upperTex;
+    private static final class RetiringShell {
+        final BlockState[] states;
         final double wx;
         final double wy;
         final double wz;
         final int tintRgb;
         final int packedLight;
-        final boolean isCrop;
+        final double tiltX;
+        final double tiltZ;
         int ttl = DynamicBlockRegistry.RETIRE_TTL_TICKS;
 
-        RetiringCutout(Identifier lowerTex, Identifier upperTex,
-                       double wx, double wy, double wz, int tintRgb, int packedLight, boolean isCrop) {
-            this.lowerTex = lowerTex;
-            this.upperTex = upperTex;
+        RetiringShell(BlockState[] states,
+                      double wx, double wy, double wz,
+                      int tintRgb, int packedLight, double tiltX, double tiltZ) {
+            this.states = states;
             this.wx = wx;
             this.wy = wy;
             this.wz = wz;
             this.tintRgb = tintRgb;
             this.packedLight = packedLight;
-            this.isCrop = isCrop;
+            this.tiltX = tiltX;
+            this.tiltZ = tiltZ;
         }
     }
 
@@ -126,45 +98,30 @@ public final class VoxFoliagePartingService {
 
     private static final class Entry {
         final BlockPos basePos;
-        final BlockState lowerState;
-        final BlockState upperState;
-        final Identifier lowerTex;
-        final Identifier upperTex;
-        final boolean isTall;
-        final boolean isCrop;
-        final boolean isSunflower;
-        final boolean rotate45;
+        final BlockState[] states;
+        final int height;
+        final boolean isSugarCane;
         final int tintRgb;
         final Vec3 visualOffset;
-        final RestPair sunflowerRest;
         final long createdTick;
         final int instanceHash;
         int cachedPackedLight = LightCoordsUtil.FULL_BRIGHT;
-        BakedVoxelMesh activeColor;
-        BakedVoxelMesh activeShadow;
         double tiltX;
         double tiltZ;
         double velX;
         double velZ;
-        double meshedTiltX;
-        double meshedTiltZ;
+        double stableTiltX;
+        double stableTiltZ;
         boolean resting = true;
-        boolean activeMeshedOnce;
 
-        Entry(BlockPos basePos, BlockState lowerState, BlockState upperState,
-              int tintRgb, Vec3 visualOffset, RestPair sunflowerRest, long createdTick) {
+        Entry(BlockPos basePos, BlockState[] states, boolean isSugarCane,
+              int tintRgb, Vec3 visualOffset, long createdTick) {
             this.basePos = basePos;
-            this.lowerState = lowerState;
-            this.upperState = upperState;
-            this.lowerTex = PlantTextureCache.resolveBlockTexture(lowerState);
-            this.upperTex = upperState != null ? PlantTextureCache.resolveBlockTexture(upperState) : null;
-            this.isTall = upperState != null;
-            this.isCrop = DynamicBlockTargets.isCrop(lowerState);
-            this.isSunflower = lowerState.is(Blocks.SUNFLOWER);
-            this.rotate45 = !this.isCrop && !this.isSunflower;
+            this.states = states;
+            this.height = states.length;
+            this.isSugarCane = isSugarCane;
             this.tintRgb = tintRgb;
             this.visualOffset = visualOffset;
-            this.sunflowerRest = sunflowerRest;
             this.createdTick = createdTick;
             this.instanceHash = basePos.hashCode();
         }
@@ -172,17 +129,7 @@ public final class VoxFoliagePartingService {
 
     private static final Map<BlockPos, Entry> ENTRIES = new ConcurrentHashMap<>();
     private static final Set<BlockPos> DYNAMIC_BLOCKS = ConcurrentHashMap.newKeySet();
-    private static final Map<RestKey, RestPair> SUNFLOWER_REST_CACHE = Collections.synchronizedMap(
-            new LinkedHashMap<>(16, 0.75f, true) {
-                @Override
-                protected boolean removeEldestEntry(Map.Entry<RestKey, RestPair> eldest) {
-                    return size() > MAX_REST_CACHE_SIZE;
-                }
-            });
-    private static final List<RetiringCutout> RETIRING_CUTOUTS = new ArrayList<>(64);
-    private static final Map<Identifier, List<CutoutDraw>> CUTOUT_BUCKETS = new HashMap<>(16);
-    private static final VoxelField SCRATCH_FIELD = new VoxelField();
-    private static final VoxelMesher VOXEL_MESHER = new VoxelMesher();
+    private static final List<RetiringShell> RETIRING_SHELLS = new ArrayList<>(64);
     private static final EntitySample[] ENTITY_POOL = new EntitySample[ENTITY_POOL_CAP];
     private static int entityCount;
     private static final List<BlockPos> DIRTY_SCRATCH = new ArrayList<>(64);
@@ -207,9 +154,7 @@ public final class VoxFoliagePartingService {
     public static void clear() {
         ENTRIES.clear();
         DYNAMIC_BLOCKS.clear();
-        SUNFLOWER_REST_CACHE.clear();
-        RETIRING_CUTOUTS.clear();
-        CUTOUT_BUCKETS.clear();
+        RETIRING_SHELLS.clear();
         hasScanAnchor = false;
         hadUnloadedChunk = false;
         lastUnloadedRetryTick = -100L;
@@ -221,8 +166,27 @@ public final class VoxFoliagePartingService {
         }
     }
 
+    public static void reconcileConfig(Minecraft mc) {
+        if (ENTRIES.isEmpty()) {
+            return;
+        }
+        DIRTY_SCRATCH.clear();
+        Iterator<Map.Entry<BlockPos, Entry>> it = ENTRIES.entrySet().iterator();
+        while (it.hasNext()) {
+            Entry e = it.next().getValue();
+            if (!allStatesEligible(e.states)) {
+                retireEntry(e);
+                it.remove();
+                removeDynamicBlocks(e, DIRTY_SCRATCH);
+            }
+        }
+        hasScanAnchor = false;
+        if (!DIRTY_SCRATCH.isEmpty()) {
+            DynamicBlockRegistry.markSectionsDirtyBatch(mc, DIRTY_SCRATCH);
+        }
+    }
+
     public static void clearTextures() {
-        SUNFLOWER_REST_CACHE.clear();
         clear();
     }
 
@@ -230,9 +194,26 @@ public final class VoxFoliagePartingService {
         return !DYNAMIC_BLOCKS.isEmpty() && pos != null && DYNAMIC_BLOCKS.contains(pos);
     }
 
+    private static boolean isEligibleState(BlockState state) {
+        return DynamicBlockTargets.isPartableFoliage(state)
+                && StaticVoxelShellBuilder.hasCachedPlates(state);
+    }
+
+    private static boolean allStatesEligible(BlockState[] states) {
+        if (states == null || states.length == 0) {
+            return false;
+        }
+        for (int i = 0; i < states.length; i++) {
+            if (!isEligibleState(states[i])) {
+                return false;
+            }
+        }
+        return true;
+    }
+
     public static void tick(Minecraft mc, ClientLevel level, double timeSec, double dt, long simTick) {
-        if (!RETIRING_CUTOUTS.isEmpty()) {
-            Iterator<RetiringCutout> rIt = RETIRING_CUTOUTS.iterator();
+        if (!RETIRING_SHELLS.isEmpty()) {
+            Iterator<RetiringShell> rIt = RETIRING_SHELLS.iterator();
             while (rIt.hasNext()) {
                 if (--rIt.next().ttl <= 0) {
                     rIt.remove();
@@ -257,7 +238,6 @@ public final class VoxFoliagePartingService {
         double py = mc.player.getY();
         double pz = mc.player.getZ();
 
-        // 1. Per-tick lightweight liveness check (grass cut, flower picked, crop harvested/grown).
         List<Entry> replacements = null;
         Iterator<Map.Entry<BlockPos, Entry>> it = ENTRIES.entrySet().iterator();
         while (it.hasNext()) {
@@ -267,13 +247,40 @@ public final class VoxFoliagePartingService {
                 removeDynamicBlocks(e, DIRTY_SCRATCH);
                 continue;
             }
-            BlockState curLower = level.getBlockState(e.basePos);
-            BlockState curUpper = e.isTall ? level.getBlockState(e.basePos.above()) : null;
-            boolean lowerChanged = !curLower.equals(e.lowerState);
-            boolean upperChanged = e.isTall && !curUpper.equals(e.upperState);
-            if (lowerChanged || upperChanged) {
+            if (e.isSugarCane) {
+                SugarCaneColumn col = traceSugarCane(level, e.basePos);
+                if (col == null) {
+                    it.remove();
+                    removeDynamicBlocks(e, DIRTY_SCRATCH);
+                    continue;
+                }
+                if (!col.basePos().equals(e.basePos) || !Arrays.equals(col.states(), e.states)) {
+                    removeDynamicBlocks(e, DIRTY_SCRATCH);
+                    it.remove();
+                    Entry rebuilt = createSugarCaneEntry(mc, level, col, simTick);
+                    if (rebuilt != null && !ENTRIES.containsKey(rebuilt.basePos)) {
+                        addDynamicBlocks(rebuilt, DIRTY_SCRATCH);
+                        if (replacements == null) {
+                            replacements = new ArrayList<>();
+                        }
+                        replacements.add(rebuilt);
+                    }
+                }
+                continue;
+            }
+
+            boolean changed = false;
+            for (int i = 0; i < e.height; i++) {
+                BlockState cur = level.getBlockState(i == 0 ? e.basePos : e.basePos.above(i));
+                if (!cur.equals(e.states[i]) || !isEligibleState(cur)) {
+                    changed = true;
+                    break;
+                }
+            }
+            if (changed) {
                 removeDynamicBlocks(e, DIRTY_SCRATCH);
-                if (DynamicBlockTargets.isPartableFoliage(curLower)) {
+                BlockState curLower = level.getBlockState(e.basePos);
+                if (isEligibleState(curLower) && !DynamicBlockTargets.isSugarCane(curLower)) {
                     Entry rebuilt = createEntry(mc, level, e.basePos, curLower, simTick);
                     if (rebuilt != null) {
                         addDynamicBlocks(rebuilt, DIRTY_SCRATCH);
@@ -293,7 +300,6 @@ public final class VoxFoliagePartingService {
             }
         }
 
-        // 2. Player-centered radius-hysteresis promotion/demotion (stride 1.8B, or retry when chunks finish loading).
         double moveDx = px - lastScanX;
         double moveDy = py - lastScanY;
         double moveDz = pz - lastScanZ;
@@ -307,7 +313,6 @@ public final class VoxFoliagePartingService {
             if (unloadedRetryDue) {
                 lastUnloadedRetryTick = simTick;
             }
-            // Demote entries outside the wide 6.4B hysteresis radius (with retiring overlap so zero vanish).
             Iterator<Map.Entry<BlockPos, Entry>> demoteIt = ENTRIES.entrySet().iterator();
             while (demoteIt.hasNext()) {
                 Entry e = demoteIt.next().getValue();
@@ -321,7 +326,6 @@ public final class VoxFoliagePartingService {
                 }
             }
 
-            // Collect nearby candidates within R_PROMOTE = 4.4B, sort nearest-first, then create winners only.
             promoteNearPlayer(mc, level, mc.player, maxEntries, simTick, DIRTY_SCRATCH);
 
             lastScanX = px;
@@ -338,7 +342,6 @@ public final class VoxFoliagePartingService {
             DynamicBlockRegistry.markSectionsDirtyBatch(mc, DIRTY_SCRATCH);
         }
 
-        // 3. Collect nearby LivingEntities once, then refresh light + simulate non-resting/proximal entries.
         collectNearbyEntities(level, mc.player);
         double stepDt = Math.min(0.1, Math.max(0.01, dt));
 
@@ -349,16 +352,26 @@ public final class VoxFoliagePartingService {
                         : LightCoordsUtil.FULL_BRIGHT;
             }
             double plantX = e.basePos.getX() + 0.5 + e.visualOffset.x;
-            double plantY = e.basePos.getY() + (e.isTall ? 0.9 : 0.45);
+            double plantY = e.basePos.getY() + (e.height * 0.45);
             double plantZ = e.basePos.getZ() + 0.5 + e.visualOffset.z;
 
             double targetX = 0.0;
             double targetZ = 0.0;
-            boolean entityNear = false;
+
+            if (e.isSugarCane) {
+                float[] wind = VoxelSwayClientRuntime.sampleWind(level, plantX, plantY, plantZ, timeSec);
+                if (Math.abs(wind[0]) > 1e-3f || Math.abs(wind[2]) > 1e-3f) {
+                    double phase = (e.instanceHash & 0xFF) * 0.17;
+                    double gust = 0.65 + 0.35 * Math.sin(timeSec * 1.9 + phase);
+                    double caneWind = 0.045 * e.height * gust;
+                    targetX += wind[0] * caneWind;
+                    targetZ += wind[2] * caneWind;
+                }
+            }
 
             for (int i = 0; i < entityCount; i++) {
                 EntitySample s = ENTITY_POOL[i];
-                if (Math.abs(s.y - plantY) > 1.8) {
+                if (Math.abs(s.y - plantY) > (1.2 + e.height * 0.6)) {
                     continue;
                 }
                 double rx = plantX - s.x;
@@ -367,9 +380,7 @@ public final class VoxFoliagePartingService {
                 if (dSq > WAKE_RADIUS_SQ) {
                     continue;
                 }
-                // Stationary non-player entities gently nudge only when very close; moving entities & players part fully.
                 double weight = (s.moving || s.isPlayer) ? 1.0 : 0.25;
-                entityNear = true;
                 if (dSq > PARTING_RADIUS_SQ) {
                     continue;
                 }
@@ -400,9 +411,10 @@ public final class VoxFoliagePartingService {
                 continue;
             }
 
+            double maxTilt = e.isSugarCane ? Math.min(1.15, 0.34 * e.height) : MAX_TILT;
             double tMag = Math.sqrt(targetX * targetX + targetZ * targetZ);
-            if (tMag > MAX_TILT) {
-                double sc = MAX_TILT / tMag;
+            if (tMag > maxTilt) {
+                double sc = maxTilt / tMag;
                 targetX *= sc;
                 targetZ *= sc;
             }
@@ -419,8 +431,8 @@ public final class VoxFoliagePartingService {
             e.tiltZ += e.velZ * stepDt;
 
             double tiltMag = Math.sqrt(e.tiltX * e.tiltX + e.tiltZ * e.tiltZ);
-            if (tiltMag > MAX_TILT) {
-                double sc = MAX_TILT / tiltMag;
+            if (tiltMag > maxTilt) {
+                double sc = maxTilt / tiltMag;
                 e.tiltX *= sc;
                 e.tiltZ *= sc;
             }
@@ -432,48 +444,70 @@ public final class VoxFoliagePartingService {
                 e.tiltZ = 0.0;
                 e.velX = 0.0;
                 e.velZ = 0.0;
+                e.stableTiltX = 0.0;
+                e.stableTiltZ = 0.0;
                 e.resting = true;
-                e.activeMeshedOnce = false;
                 continue;
             }
 
-            double dx = e.tiltX - e.meshedTiltX;
-            double dz = e.tiltZ - e.meshedTiltZ;
-            if (!e.activeMeshedOnce || dx * dx + dz * dz > REMESH_STEP_SQ) {
-                if (e.activeColor == null) {
-                    e.activeColor = new BakedVoxelMesh(128);
-                    e.activeShadow = new BakedVoxelMesh(64);
-                }
-                bakeFoliageMesh(e.lowerState, e.upperState, e.tintRgb, e.isCrop,
-                        e.tiltX, e.tiltZ, e.activeColor, e.activeShadow);
-                e.meshedTiltX = e.tiltX;
-                e.meshedTiltZ = e.tiltZ;
-                e.activeMeshedOnce = true;
+            if (Math.abs(e.tiltX - e.stableTiltX) >= HYSTERESIS_STEP) {
+                e.stableTiltX = Math.rint(e.tiltX * 16.0) / 16.0;
+            }
+            if (Math.abs(e.tiltZ - e.stableTiltZ) >= HYSTERESIS_STEP) {
+                e.stableTiltZ = Math.rint(e.tiltZ * 16.0) / 16.0;
             }
         }
+    }
+
+    private static SugarCaneColumn traceSugarCane(ClientLevel level, BlockPos anyPos) {
+        BlockState start = level.getBlockState(anyPos);
+        if (!DynamicBlockTargets.isSugarCane(start) || !StaticVoxelShellBuilder.hasCachedPlates(start)) {
+            return null;
+        }
+        BlockPos top = anyPos;
+        int upSteps = 0;
+        while (upSteps < 16) {
+            BlockPos next = top.above();
+            BlockState ns = level.getBlockState(next);
+            if (!DynamicBlockTargets.isSugarCane(ns)) {
+                break;
+            }
+            top = next;
+            upSteps++;
+        }
+        List<BlockState> rev = new ArrayList<>(MAX_SUGAR_CANE_BLOCKS);
+        BlockPos cur = top;
+        while (rev.size() < MAX_SUGAR_CANE_BLOCKS) {
+            BlockState s = level.getBlockState(cur);
+            if (!DynamicBlockTargets.isSugarCane(s) || !StaticVoxelShellBuilder.hasCachedPlates(s)) {
+                break;
+            }
+            rev.add(s);
+            cur = cur.below();
+        }
+        if (rev.isEmpty()) {
+            return null;
+        }
+        BlockPos basePos = cur.above().immutable();
+        BlockState[] ordered = new BlockState[rev.size()];
+        for (int i = 0; i < rev.size(); i++) {
+            ordered[i] = rev.get(rev.size() - 1 - i);
+        }
+        return new SugarCaneColumn(basePos, ordered);
     }
 
     private static void retireEntry(Entry e) {
         double wx = e.basePos.getX() + e.visualOffset.x;
         double wy = e.basePos.getY() + e.visualOffset.y;
         double wz = e.basePos.getZ() + e.visualOffset.z;
-        if (!e.resting && e.activeMeshedOnce) {
-            float midY = e.isTall ? 1.0f : 0.5f;
-            float radius = e.isTall ? 1.5f : 1.0f;
-            DynamicBlockRegistry.retireSingle(e.activeColor, e.activeShadow,
-                    wx, wy, wz, midY, radius, e.cachedPackedLight, false, e.rotate45);
-            return;
+        if (RETIRING_SHELLS.size() >= MAX_RETIRING_SHELLS) {
+            RETIRING_SHELLS.remove(0);
         }
-        if (e.isSunflower && e.sunflowerRest != null) {
-            DynamicBlockRegistry.retireSingle(e.sunflowerRest.color(), e.sunflowerRest.shadow(),
-                    wx, wy, wz, 1.0f, 1.5f, e.cachedPackedLight, false, false);
-            return;
-        }
-        if (RETIRING_CUTOUTS.size() >= MAX_RETIRING_CUTOUTS) {
-            RETIRING_CUTOUTS.remove(0);
-        }
-        RETIRING_CUTOUTS.add(new RetiringCutout(
-                e.lowerTex, e.upperTex, wx, wy, wz, e.tintRgb, e.cachedPackedLight, e.isCrop));
+        RETIRING_SHELLS.add(new RetiringShell(
+                e.states, wx, wy, wz,
+                e.tintRgb, e.cachedPackedLight,
+                e.resting ? 0.0 : e.stableTiltX,
+                e.resting ? 0.0 : e.stableTiltZ));
     }
 
     private static int maxEntriesFor(ReVoxQuality quality) {
@@ -489,14 +523,12 @@ public final class VoxFoliagePartingService {
         DIRTY_SCRATCH.clear();
         for (Entry e : ENTRIES.values()) {
             retireEntry(e);
-            DIRTY_SCRATCH.add(e.basePos);
-            if (e.isTall) {
-                DIRTY_SCRATCH.add(e.basePos.above());
+            for (int i = 0; i < e.height; i++) {
+                DIRTY_SCRATCH.add(i == 0 ? e.basePos : e.basePos.above(i));
             }
         }
         ENTRIES.clear();
         DYNAMIC_BLOCKS.clear();
-        SUNFLOWER_REST_CACHE.clear();
         hasScanAnchor = false;
         hadUnloadedChunk = false;
         lastUnloadedRetryTick = -100L;
@@ -525,7 +557,7 @@ public final class VoxFoliagePartingService {
         int minZ = (int) Math.floor(pz - PROMOTE_RADIUS);
         int maxZ = (int) Math.ceil(pz + PROMOTE_RADIUS);
         int minY = Math.max(level.getMinY(), (int) Math.floor(py) - Y_PROMOTE_SPAN);
-        int maxY = Math.min(level.getMaxY() - 1, (int) Math.floor(py) + Y_PROMOTE_SPAN);
+        int maxY = Math.min(level.getMaxY(), (int) Math.floor(py) + Y_PROMOTE_SPAN);
 
         int minCx = minX >> 4;
         int maxCx = maxX >> 4;
@@ -551,11 +583,11 @@ public final class VoxFoliagePartingService {
 
                 int minSectionY = minY >> 4;
                 int maxSectionY = maxY >> 4;
-                int chunkMinBuild = chunk.getMinY();
+                int chunkMinY = chunk.getMinY();
                 LevelChunkSection[] sections = chunk.getSections();
 
                 for (int sy = minSectionY; sy <= maxSectionY; sy++) {
-                    int si = sy - (chunkMinBuild >> 4);
+                    int si = sy - (chunkMinY >> 4);
                     if (si < 0 || si >= sections.length) {
                         continue;
                     }
@@ -581,16 +613,17 @@ public final class VoxFoliagePartingService {
                                     continue;
                                 }
                                 BlockState state = section.getBlockState(lx, ly, lz);
-                                if (!DynamicBlockTargets.isPartableFoliage(state)) {
+                                if (!isEligibleState(state)) {
                                     continue;
                                 }
                                 if (DynamicBlockTargets.isDoublePlant(state)
-                                        && state.hasProperty(DoublePlantBlock.HALF)
-                                        && state.getValue(DoublePlantBlock.HALF) == DoubleBlockHalf.UPPER) {
+                                        && state.hasProperty(BlockStateProperties.DOUBLE_BLOCK_HALF)
+                                        && state.getValue(BlockStateProperties.DOUBLE_BLOCK_HALF)
+                                                == DoubleBlockHalf.UPPER) {
                                     continue;
                                 }
                                 pos.set(wx, wy, wz);
-                                if (ENTRIES.containsKey(pos)) {
+                                if (DYNAMIC_BLOCKS.contains(pos) || ENTRIES.containsKey(pos)) {
                                     continue;
                                 }
                                 double dy = (wy + 0.5) - py;
@@ -610,13 +643,18 @@ public final class VoxFoliagePartingService {
         int evictions = 0;
         for (int i = 0; i < CANDIDATE_SCRATCH.size(); i++) {
             Candidate c = CANDIDATE_SCRATCH.get(i);
+            if (DYNAMIC_BLOCKS.contains(c.pos()) || ENTRIES.containsKey(c.pos())) {
+                continue;
+            }
+            Entry entry = createEntry(mc, level, c.pos(), c.state(), simTick);
+            if (entry == null || ENTRIES.containsKey(entry.basePos)) {
+                continue;
+            }
             if (ENTRIES.size() >= maxEntries) {
                 Entry farthest = null;
                 double farthestDistSq = -1.0;
                 for (Entry existing : ENTRIES.values()) {
                     double d = distSqToPlayer(existing.basePos, player);
-                    // Entries already past PROMOTE_RADIUS can be evicted immediately to keep dense
-                    // ahead-of-player meadow/wheat rows fully promoted without grace-period stalls.
                     boolean outsidePromote = d > PROMOTE_RADIUS_SQ;
                     if (!outsidePromote && (evictions >= MAX_EVICTIONS_PER_TICK
                             || simTick - existing.createdTick < EVICT_GRACE_TICKS)) {
@@ -638,112 +676,66 @@ public final class VoxFoliagePartingService {
                     removeDynamicBlocks(farthest, dirtyOut);
                 }
             }
-            Entry entry = createEntry(mc, level, c.pos(), c.state(), simTick);
-            if (entry != null) {
-                ENTRIES.put(c.pos(), entry);
-                addDynamicBlocks(entry, dirtyOut);
-            }
+            ENTRIES.put(entry.basePos, entry);
+            addDynamicBlocks(entry, dirtyOut);
         }
     }
 
     private static Entry createEntry(Minecraft mc, ClientLevel level, BlockPos basePos,
                                      BlockState lowerState, long simTick) {
-        BlockState upperState = null;
-        if (DynamicBlockTargets.isDoublePlant(lowerState)) {
-            BlockState candidate = level.getBlockState(basePos.above());
-            if (!candidate.is(lowerState.getBlock())) {
+        if (!isEligibleState(lowerState)) {
+            return null;
+        }
+        if (DynamicBlockTargets.isSugarCane(lowerState)) {
+            SugarCaneColumn col = traceSugarCane(level, basePos);
+            if (col == null || ENTRIES.containsKey(col.basePos())) {
                 return null;
             }
-            upperState = candidate;
+            return createSugarCaneEntry(mc, level, col, simTick);
+        }
+        BlockState[] states;
+        if (DynamicBlockTargets.isDoublePlant(lowerState)) {
+            BlockState candidate = level.getBlockState(basePos.above());
+            if (!candidate.is(lowerState.getBlock()) || !isEligibleState(candidate)) {
+                return null;
+            }
+            states = new BlockState[] { lowerState, candidate };
+        } else {
+            states = new BlockState[] { lowerState };
         }
         int tintRgb = PlantTextureCache.blockColor(mc, lowerState, level, basePos);
         Vec3 offset = lowerState.getOffset(basePos);
-        RestPair sunflowerRest = lowerState.is(Blocks.SUNFLOWER)
-                ? getOrBuildSunflowerRest(lowerState, upperState, tintRgb)
-                : null;
-        Entry e = new Entry(basePos, lowerState, upperState, tintRgb, offset, sunflowerRest, simTick);
+        Entry e = new Entry(basePos, states, false, tintRgb, offset, simTick);
         e.cachedPackedLight = level.hasChunkAt(basePos)
                 ? LightCoordsUtil.getLightCoords(level, basePos)
                 : LightCoordsUtil.FULL_BRIGHT;
         return e;
     }
 
-    private static RestPair getOrBuildSunflowerRest(BlockState lowerState, BlockState upperState, int tintRgb) {
-        int qTint = tintRgb == -1 ? -1 : (tintRgb & 0xF0F0F0);
-        RestKey key = new RestKey(lowerState, upperState, qTint);
-        RestPair cached = SUNFLOWER_REST_CACHE.get(key);
-        if (cached != null) {
-            return cached;
-        }
-        BakedVoxelMesh color = new BakedVoxelMesh(128);
-        BakedVoxelMesh shadow = new BakedVoxelMesh(64);
-        bakeFoliageMesh(lowerState, upperState, tintRgb, false, 0.0, 0.0, color, shadow);
-        RestPair pair = new RestPair(color, shadow);
-        SUNFLOWER_REST_CACHE.put(key, pair);
-        return pair;
-    }
-
-    private static void bakeFoliageMesh(
-            BlockState lowerState,
-            BlockState upperState,
-            int tintRgb,
-            boolean isCrop,
-            double worldTiltX,
-            double worldTiltZ,
-            BakedVoxelMesh colorOut,
-            BakedVoxelMesh shadowOut
-    ) {
-        boolean rot45 = !isCrop && !lowerState.is(Blocks.SUNFLOWER);
-        double tiltX = rot45 ? (worldTiltX - worldTiltZ) * VoxelSwayClientRuntime.INV_SQRT2 : worldTiltX;
-        double tiltZ = rot45 ? (worldTiltX + worldTiltZ) * VoxelSwayClientRuntime.INV_SQRT2 : worldTiltZ;
-        int originVx = tiltX >= 0.0 ? -2 : (int) Math.floor(tiltX * 16.0) - 2;
-        int originVz = tiltZ >= 0.0 ? -2 : (int) Math.floor(tiltZ * 16.0) - 2;
-        SCRATCH_FIELD.reset(originVx, -2, originVz);
-        if (isCrop) {
-            int[] tex16 = PlantTextureCache.getTexture16(lowerState);
-            PlantTextureCache.rasterizeCropPlant(SCRATCH_FIELD, tex16, tintRgb, tiltX, tiltZ);
-        } else if (upperState != null) {
-            int[] lowerTex = PlantTextureCache.getTexture16(lowerState);
-            double midX = tiltX * 0.38;
-            double midZ = tiltZ * 0.38;
-            double lowerTiltSq = midX * midX + midZ * midZ;
-            double lowerYScale = Math.sqrt(Math.max(0.35, 1.0 - 0.55 * lowerTiltSq));
-            PlantTextureCache.rasterizeCrossPlant(
-                    SCRATCH_FIELD, lowerTex, tintRgb, 0.0, 0.0, 0.0, midX, midZ, false, false);
-            if (lowerState.is(Blocks.SUNFLOWER)) {
-                PlantTextureCache.rasterizeSunflowerUpper(
-                        SCRATCH_FIELD, midX, lowerYScale, midZ, tiltX * 0.62, tiltZ * 0.62);
-            } else {
-                int[] upperTex = PlantTextureCache.getTexture16(upperState);
-                PlantTextureCache.rasterizeCrossPlant(
-                        SCRATCH_FIELD, upperTex, tintRgb, midX, lowerYScale, midZ,
-                        tiltX * 0.62, tiltZ * 0.62, false, false);
-            }
-        } else {
-            int[] tex16 = PlantTextureCache.getTexture16(lowerState);
-            PlantTextureCache.rasterizeCrossPlant(
-                    SCRATCH_FIELD, tex16, tintRgb, 0.0, 0.0, 0.0, tiltX, tiltZ, false, false);
-        }
-        VOXEL_MESHER.meshWithShadow(SCRATCH_FIELD, colorOut, shadowOut);
+    private static Entry createSugarCaneEntry(Minecraft mc, ClientLevel level, SugarCaneColumn col, long simTick) {
+        BlockPos basePos = col.basePos();
+        BlockState baseState = col.states()[0];
+        int tintRgb = PlantTextureCache.blockColor(mc, baseState, level, basePos);
+        Entry e = new Entry(basePos, col.states(), true, tintRgb, Vec3.ZERO, simTick);
+        e.cachedPackedLight = level.hasChunkAt(basePos)
+                ? LightCoordsUtil.getLightCoords(level, basePos)
+                : LightCoordsUtil.FULL_BRIGHT;
+        return e;
     }
 
     private static void addDynamicBlocks(Entry e, List<BlockPos> dirtyOut) {
-        DYNAMIC_BLOCKS.add(e.basePos);
-        dirtyOut.add(e.basePos);
-        if (e.isTall) {
-            BlockPos above = e.basePos.above();
-            DYNAMIC_BLOCKS.add(above);
-            dirtyOut.add(above);
+        for (int i = 0; i < e.height; i++) {
+            BlockPos p = (i == 0) ? e.basePos : e.basePos.above(i);
+            DYNAMIC_BLOCKS.add(p);
+            dirtyOut.add(p);
         }
     }
 
     private static void removeDynamicBlocks(Entry e, List<BlockPos> dirtyOut) {
-        DYNAMIC_BLOCKS.remove(e.basePos);
-        dirtyOut.add(e.basePos);
-        if (e.isTall) {
-            BlockPos above = e.basePos.above();
-            DYNAMIC_BLOCKS.remove(above);
-            dirtyOut.add(above);
+        for (int i = 0; i < e.height; i++) {
+            BlockPos p = (i == 0) ? e.basePos : e.basePos.above(i);
+            DYNAMIC_BLOCKS.remove(p);
+            dirtyOut.add(p);
         }
     }
 
@@ -778,216 +770,89 @@ public final class VoxFoliagePartingService {
         }
     }
 
-    private static boolean isCameraInsidePlant(float offX, float offY, float offZ, boolean isTall) {
-        float height = isTall ? 2.0f : 1.0f;
+    private static boolean isCameraInsidePlant(float offX, float offY, float offZ, int height) {
         return Math.abs(offX + 0.5f) < 0.65f
                 && Math.abs(offZ + 0.5f) < 0.65f
                 && offY < 0.30f
                 && (offY + height) > -0.30f;
     }
 
-    /**
-     * Submits actively parting 1/16 voxel foliage (and resting sunflowers) into the shared solid
-     * voxel batch. Untouched resting plants (and any plant containing the camera lens) render via
-     * {@link #renderRestingCutouts} in 2-4 quads so F5 cameras are never obstructed by thick cubes.
-     */
-    public static void render(WorldPassBatch batch) {
-        if (batch.shadowPass || !VoxelSwayConfigState.isFoliagePartingActive()
-                || ENTRIES.isEmpty()) {
-            return;
-        }
-        double maxDistSq = 14.0 * 14.0;
-        for (Entry e : ENTRIES.values()) {
-            BakedVoxelMesh mesh;
-            if (!e.resting && e.activeMeshedOnce) {
-                mesh = e.activeColor;
-            } else if (e.isSunflower && e.sunflowerRest != null) {
-                mesh = e.sunflowerRest.color();
-            } else {
-                continue;
-            }
-            if (mesh == null || mesh.quadCount() <= 0) {
-                continue;
-            }
-            float offX = (float) (e.basePos.getX() + e.visualOffset.x - batch.camPos.x);
-            float offY = (float) (e.basePos.getY() + e.visualOffset.y - batch.camPos.y);
-            float offZ = (float) (e.basePos.getZ() + e.visualOffset.z - batch.camPos.z);
-            if (isCameraInsidePlant(offX, offY, offZ, e.isTall)) {
-                continue;
-            }
-            float midY = e.isTall ? 1.0f : 0.5f;
-            float radius = e.isTall ? 1.5f : 1.0f;
-            if (!batch.isVisible(offX + 0.5f, offY + midY, offZ + 0.5f, radius, maxDistSq)) {
-                continue;
-            }
-            batch.submitForce(mesh, e.cachedPackedLight, offX, offY, offZ, e.rotate45);
-        }
-    }
-
-    /**
-     * Renders untouched resting foliage (and retiring cutout overlaps) as vanilla-identical 2-quad
-     * crosses (4-quad {@code #} crops) grouped by texture so the promoted ring is visually seamless
-     * and costs virtually zero frame time.
-     */
-    public static void renderRestingCutouts(PoseStack levelPoseStack, SubmitNodeCollector collector,
-                                            Vec3 camPos, boolean shadowPass) {
-        if (shadowPass || levelPoseStack == null || collector == null || camPos == null) {
-            return;
-        }
+    public static void renderShells(ShellBatch batch, Vec3 camPos,
+                                    float lookX, float lookY, float lookZ, boolean cullBehind) {
         boolean active = VoxelSwayConfigState.isFoliagePartingActive();
-        if ((!active || ENTRIES.isEmpty()) && RETIRING_CUTOUTS.isEmpty()) {
+        if ((!active || ENTRIES.isEmpty()) && RETIRING_SHELLS.isEmpty()) {
             return;
         }
-
-        CUTOUT_BUCKETS.clear();
+        double maxDistSq = batch.shadowPass ? (12.0 * 12.0) : (14.0 * 14.0);
 
         if (active) {
             for (Entry e : ENTRIES.values()) {
                 float offX = (float) (e.basePos.getX() + e.visualOffset.x - camPos.x);
                 float offY = (float) (e.basePos.getY() + e.visualOffset.y - camPos.y);
                 float offZ = (float) (e.basePos.getZ() + e.visualOffset.z - camPos.z);
-                boolean camInside = isCameraInsidePlant(offX, offY, offZ, e.isTall);
-                boolean renderedAsVoxel = ((!e.resting && e.activeMeshedOnce) || (e.isSunflower && e.sunflowerRest != null))
-                        && !camInside;
-                if (renderedAsVoxel) {
+                float midY = e.height * 0.5f;
+                float radius = e.height * 0.5f + 0.75f;
+                if (!isVisible(offX + 0.5f, offY + midY, offZ + 0.5f, radius, maxDistSq,
+                        lookX, lookY, lookZ, cullBehind)) {
                     continue;
                 }
-                if (offX * offX + offY * offY + offZ * offZ > 14.0f * 14.0f) {
-                    continue;
-                }
-                enqueueCutout(e.lowerTex, offX, offY, offZ,
-                        e.tintRgb, e.cachedPackedLight, e.isCrop);
-                if (e.upperTex != null) {
-                    enqueueCutout(e.upperTex, offX, offY + 1.0f, offZ,
-                            e.tintRgb, e.cachedPackedLight, false);
-                }
+                boolean camInside = isCameraInsidePlant(offX, offY, offZ, e.height);
+                emitPlant(batch, e.states, offX, offY, offZ,
+                        e.resting ? 0.0 : e.stableTiltX,
+                        e.resting ? 0.0 : e.stableTiltZ,
+                        e.tintRgb, e.cachedPackedLight, camInside);
             }
         }
 
-        for (int i = 0; i < RETIRING_CUTOUTS.size(); i++) {
-            RetiringCutout r = RETIRING_CUTOUTS.get(i);
+        for (int i = 0; i < RETIRING_SHELLS.size(); i++) {
+            RetiringShell r = RETIRING_SHELLS.get(i);
             float offX = (float) (r.wx - camPos.x);
             float offY = (float) (r.wy - camPos.y);
             float offZ = (float) (r.wz - camPos.z);
-            if (offX * offX + offY * offY + offZ * offZ > 14.0f * 14.0f) {
+            if (offX * offX + offY * offY + offZ * offZ > maxDistSq) {
                 continue;
             }
-            enqueueCutout(r.lowerTex, offX, offY, offZ,
-                    r.tintRgb, r.packedLight, r.isCrop);
-            if (r.upperTex != null) {
-                enqueueCutout(r.upperTex, offX, offY + 1.0f, offZ,
-                        r.tintRgb, r.packedLight, false);
-            }
-        }
-
-        if (CUTOUT_BUCKETS.isEmpty()) {
-            return;
-        }
-
-        for (Map.Entry<Identifier, List<CutoutDraw>> bucket : CUTOUT_BUCKETS.entrySet()) {
-            List<CutoutDraw> draws = bucket.getValue();
-            if (draws.isEmpty()) {
-                continue;
-            }
-            // The custom-geometry lambda runs later in the frame, so capture an immutable snapshot
-            // instead of reusing the per-frame bucket list.
-            List<CutoutDraw> snapshot = List.copyOf(draws);
-            collector.submitCustomGeometry(
-                    levelPoseStack,
-                    RenderTypes.entityCutoutCull(bucket.getKey()),
-                    (pose, vc) -> emitCutoutSnapshot(snapshot, pose, vc));
+            boolean camInside = isCameraInsidePlant(offX, offY, offZ, r.states.length);
+            emitPlant(batch, r.states, offX, offY, offZ,
+                    r.tiltX, r.tiltZ, r.tintRgb, r.packedLight, camInside);
         }
     }
 
-    private static void enqueueCutout(Identifier tex,
-                                      float offX, float offY, float offZ,
-                                      int tintRgb, int packedLight, boolean isCrop) {
-        if (tex == null) {
-            return;
+    private static void emitPlant(ShellBatch batch, BlockState[] states,
+                                  float offX, float offY, float offZ,
+                                  double tiltX, double tiltZ,
+                                  int tintRgb, int packedLight, boolean camInside) {
+        int len = states.length;
+        if (len > 1) {
+            double magSq = tiltX * tiltX + tiltZ * tiltZ;
+            float yComp = (float) Math.sqrt(Math.max(0.55, 1.0 - (0.30 / len) * magSq));
+            for (int i = 0; i < len; i++) {
+                StackedShellRenderer.emitSteppedSegment(batch, states[i], offX, offY, offZ,
+                        tiltX, tiltZ, yComp, i, len, false, false, tintRgb, packedLight, camInside);
+            }
+        } else {
+            StackedShellRenderer.emitSteppedSingle(batch, states[0], offX, offY, offZ,
+                    tiltX, tiltZ, tintRgb, packedLight, camInside);
         }
-        CUTOUT_BUCKETS.computeIfAbsent(tex, k -> new ArrayList<>(32))
-                .add(new CutoutDraw(tex, offX, offY, offZ, tintRgb, packedLight, isCrop));
     }
 
-    private static void emitCutoutSnapshot(List<CutoutDraw> draws, PoseStack.Pose pose, VertexConsumer vc) {
-        for (int i = 0; i < draws.size(); i++) {
-            CutoutDraw d = draws.get(i);
-            int r = d.tintRgb() == -1 ? 255 : ((d.tintRgb() >>> 16) & 0xFF);
-            int g = d.tintRgb() == -1 ? 255 : ((d.tintRgb() >>> 8) & 0xFF);
-            int b = d.tintRgb() == -1 ? 255 : (d.tintRgb() & 0xFF);
-            if (d.isCrop()) {
-                float y0 = d.offY() + CROP_Y0;
-                float y1 = d.offY() + CROP_Y1;
-                emitQuad(vc, pose, d.offX() + 0.25f, y0, d.offZ(), d.offX() + 0.25f, y1, d.offZ() + 1.0f, r, g, b, d.packedLight());
-                emitQuad(vc, pose, d.offX() + 0.75f, y0, d.offZ(), d.offX() + 0.75f, y1, d.offZ() + 1.0f, r, g, b, d.packedLight());
-                emitQuad(vc, pose, d.offX(), y0, d.offZ() + 0.25f, d.offX() + 1.0f, y1, d.offZ() + 0.25f, r, g, b, d.packedLight());
-                emitQuad(vc, pose, d.offX(), y0, d.offZ() + 0.75f, d.offX() + 1.0f, y1, d.offZ() + 0.75f, r, g, b, d.packedLight());
-            } else {
-                float x0 = d.offX() + CROSS_MIN;
-                float x1 = d.offX() + CROSS_MAX;
-                float z0 = d.offZ() + CROSS_MIN;
-                float z1 = d.offZ() + CROSS_MAX;
-                float y0 = d.offY();
-                float y1 = d.offY() + 1.0f;
-                emitQuad(vc, pose, x0, y0, z0, x1, y1, z1, r, g, b, d.packedLight());
-                emitQuad(vc, pose, x0, y0, z1, x1, y1, z0, r, g, b, d.packedLight());
+    private static boolean isVisible(float cx, float cy, float cz, float boundRadius, double maxDistSq,
+                                     float lookX, float lookY, float lookZ, boolean cullBehind) {
+        double distSq = (double) cx * cx + (double) cy * cy + (double) cz * cz;
+        double maxR = Math.sqrt(maxDistSq) + boundRadius;
+        if (distSq > maxR * maxR) {
+            return false;
+        }
+        if (cullBehind) {
+            double nearGuard = boundRadius + 2.5;
+            if (distSq > nearGuard * nearGuard) {
+                double dot = cx * lookX + cy * lookY + cz * lookZ;
+                if (dot < -0.25 * Math.sqrt(distSq) - boundRadius) {
+                    return false;
+                }
             }
         }
-    }
-
-    private static void emitQuad(VertexConsumer vc, PoseStack.Pose pose,
-                                 float x0, float y0, float z0,
-                                 float x1, float y1, float z1,
-                                 int r, int g, int b, int packedLight) {
-        vc.addVertex(pose, x0, y0, z0)
-                .setColor(r, g, b, 255)
-                .setUv(0.0f, 1.0f)
-                .setOverlay(OverlayTexture.NO_OVERLAY)
-                .setLight(packedLight)
-                .setNormal(pose, 0.0f, 1.0f, 0.0f);
-        vc.addVertex(pose, x0, y1, z0)
-                .setColor(r, g, b, 255)
-                .setUv(0.0f, 0.0f)
-                .setOverlay(OverlayTexture.NO_OVERLAY)
-                .setLight(packedLight)
-                .setNormal(pose, 0.0f, 1.0f, 0.0f);
-        vc.addVertex(pose, x1, y1, z1)
-                .setColor(r, g, b, 255)
-                .setUv(1.0f, 0.0f)
-                .setOverlay(OverlayTexture.NO_OVERLAY)
-                .setLight(packedLight)
-                .setNormal(pose, 0.0f, 1.0f, 0.0f);
-        vc.addVertex(pose, x1, y0, z1)
-                .setColor(r, g, b, 255)
-                .setUv(1.0f, 1.0f)
-                .setOverlay(OverlayTexture.NO_OVERLAY)
-                .setLight(packedLight)
-                .setNormal(pose, 0.0f, 1.0f, 0.0f);
-
-        vc.addVertex(pose, x1, y0, z1)
-                .setColor(r, g, b, 255)
-                .setUv(1.0f, 1.0f)
-                .setOverlay(OverlayTexture.NO_OVERLAY)
-                .setLight(packedLight)
-                .setNormal(pose, 0.0f, 1.0f, 0.0f);
-        vc.addVertex(pose, x1, y1, z1)
-                .setColor(r, g, b, 255)
-                .setUv(1.0f, 0.0f)
-                .setOverlay(OverlayTexture.NO_OVERLAY)
-                .setLight(packedLight)
-                .setNormal(pose, 0.0f, 1.0f, 0.0f);
-        vc.addVertex(pose, x0, y1, z0)
-                .setColor(r, g, b, 255)
-                .setUv(0.0f, 0.0f)
-                .setOverlay(OverlayTexture.NO_OVERLAY)
-                .setLight(packedLight)
-                .setNormal(pose, 0.0f, 1.0f, 0.0f);
-        vc.addVertex(pose, x0, y0, z0)
-                .setColor(r, g, b, 255)
-                .setUv(0.0f, 1.0f)
-                .setOverlay(OverlayTexture.NO_OVERLAY)
-                .setLight(packedLight)
-                .setNormal(pose, 0.0f, 1.0f, 0.0f);
+        return true;
     }
 
     private static double distSqToPlayer(BlockPos pos, Player player) {

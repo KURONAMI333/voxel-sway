@@ -24,6 +24,12 @@
   "voxel_sway.configuration.cobwebs.tooltip": "거미줄을 1/16 복셀로 재구성하여 미세한 바람 떨림과 접촉 시 처짐을 표현합니다 (자동은 Physics Mod에 양보합니다).",
   "voxel_sway.configuration.foliageParting": "풀·꽃·작물 헤치기",
   "voxel_sway.configuration.foliageParting.tooltip": "플레이어나 몹이 지나갈 때 주변 풀, 꽃, 작물만 1/16 복셀로 헤쳐졌다가 지나간 뒤 되돌아옵니다 (자동은 Physics Mod에 양보합니다).",
+  "voxel_sway.configuration.static3dVoxelBlocks": "정적 3D 복셀 블록",
+  "voxel_sway.configuration.static3dVoxelBlocks.tooltip": "사슬, 매달린 랜턴 고리, 십자/평면 식물을 지형 청크에서부터 1/16 복셀 3D 두께로 렌더링합니다.",
+  "voxel_sway.configuration.moddedCrossBlocks": "모드 십자·작물 블록 자동 지원",
+  "voxel_sway.configuration.moddedCrossBlocks.tooltip": "다른 모드의 십자(X) 식물, 격자(#) 작물 및 ChainBlock 하위 클래스를 자동 감지하여 1/16 3D 입체화와 헤치기를 적용합니다.",
+  "voxel_sway.configuration.blockBlacklist": "블록 제외 목록",
+  "voxel_sway.configuration.blockBlacklist.tooltip": "3D 복셀 입체화 및 동적 흔들림에서 제외할 블록 ID 목록(정확한 'modid:block_name' 또는 와일드카드 'modid:*' 지원).",
   "voxel_sway.toggle.auto": "자동",
   "voxel_sway.toggle.force_on": "강제 켜기",
   "voxel_sway.toggle.off": "끄기"

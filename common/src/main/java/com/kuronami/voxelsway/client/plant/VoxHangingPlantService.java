@@ -1,14 +1,12 @@
 package com.kuronami.voxelsway.client.plant;
 
 import com.kuronami.revox.api.ReVoxQuality;
-import com.kuronami.revox.core.grid.VoxelField;
-import com.kuronami.revox.core.mesh.BakedVoxelMesh;
-import com.kuronami.revox.core.mesh.VoxelMesher;
 import com.kuronami.revox.core.sim.PendulumSolver;
 import com.kuronami.revox.impl.client.ReVoxEngine;
 import com.kuronami.voxelsway.client.VoxelSwayClientRuntime;
-import com.kuronami.voxelsway.client.VoxelSwayClientRuntime.WorldPassBatch;
 import com.kuronami.voxelsway.client.config.VoxelSwayConfigState;
+import com.kuronami.voxelsway.client.model.StaticVoxelShellBuilder;
+import com.kuronami.voxelsway.client.plant.StackedShellRenderer.ShellBatch;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Iterator;
@@ -36,13 +34,13 @@ import net.minecraft.world.phys.Vec3;
 
 /**
  * Simulates and renders hanging/vine plants ({@code vine}, {@code cave_vines}, {@code weeping_vines},
- * {@code twisting_vines}, {@code hanging_roots}) up to 8 blocks long, baked into 2-block chunks so
- * long columns never clip against {@link VoxelField}'s 36^3 limit.
+ * {@code twisting_vines}, {@code hanging_roots}) using the static stacked voxel shell with 16-band
+ * {@code 1/16}-voxel staircase swaying (zero 36^3 clipping, full dark glow-berry brightness, exact
+ * wall-pinned vine continuity, and Iris shadow parity).
  */
 public final class VoxHangingPlantService {
 
     private static final int MAX_CHAIN_BLOCKS = 8;
-    private static final int MAX_CHUNKS = 4;
     private static final int CHUNKS_PER_TICK = 3;
     private static final double SCAN_RADIUS = 22.0;
     private static final double EXIT_RADIUS = 26.0;
@@ -53,6 +51,7 @@ public final class VoxHangingPlantService {
     private static final long EVICT_GRACE_TICKS = 40L;
     private static final int MAX_EVICTIONS_PER_TICK = 1;
     private static final int ENTITY_POOL_CAP = 32;
+    private static final int MAX_RETIRING = 128;
 
     private enum PlantKind {
         CAVE_VINE,
@@ -76,25 +75,57 @@ public final class VoxHangingPlantService {
         double x, y, z, vx, vz;
     }
 
+    private static final class RetiringColumn {
+        final PlantKind kind;
+        final boolean upward;
+        final BlockState[] states;
+        final boolean[] wallPinned;
+        final int[] tints;
+        final int[] lights;
+        final double anchorX;
+        final double anchorY;
+        final double anchorZ;
+        final double tipOffX;
+        final double tipOffZ;
+        final float yComp;
+        int ttl = DynamicBlockRegistry.RETIRE_TTL_TICKS;
+
+        RetiringColumn(Entry e) {
+            this.kind = e.kind;
+            this.upward = e.upward;
+            this.states = e.states;
+            this.wallPinned = e.wallPinned;
+            this.tints = e.tints;
+            this.lights = e.segLights.clone();
+            this.anchorX = e.anchorX;
+            this.anchorY = e.anchorY;
+            this.anchorZ = e.anchorZ;
+            this.tipOffX = e.stableTipX;
+            this.tipOffZ = e.stableTipZ;
+            this.yComp = e.stableYComp;
+        }
+    }
+
     private static final class Entry {
         final BlockPos anchorPos;
         final PlantKind kind;
         final boolean upward;
         final int length;
-        final int chunkCount;
         final int instanceHash;
         final long createdTick;
         final BlockState[] states;
         final boolean[] wallPinned;
         final int[] tints;
+        final int[] segLights;
         final PendulumSolver solver;
-        final BakedVoxelMesh[] colorChunks = new BakedVoxelMesh[MAX_CHUNKS];
-        final BakedVoxelMesh[] shadowChunks = new BakedVoxelMesh[MAX_CHUNKS];
         final double anchorX;
         final double anchorY;
         final double anchorZ;
-        int cachedPackedLight = LightTexture.FULL_BRIGHT;
-        boolean meshedOnce;
+        double stableTipX;
+        double stableTipZ;
+        float stableYComp = 1.0f;
+        boolean initialized;
+        int calmTicks;
 
         Entry(TracedColumn col, int[] tints, long createdTick) {
             this.anchorPos = col.anchorPos();
@@ -103,8 +134,9 @@ public final class VoxHangingPlantService {
             this.states = col.states();
             this.wallPinned = col.wallPinned();
             this.length = this.states.length;
-            this.chunkCount = (this.length + 1) / 2;
             this.tints = tints;
+            this.segLights = new int[this.length];
+            Arrays.fill(this.segLights, LightTexture.FULL_BRIGHT);
             this.createdTick = createdTick;
             this.instanceHash = this.anchorPos.hashCode();
             this.solver = new PendulumSolver(this.length, false);
@@ -113,17 +145,12 @@ public final class VoxHangingPlantService {
             this.anchorX = this.anchorPos.getX() + off.x;
             this.anchorY = (this.upward ? this.anchorPos.getY() : this.anchorPos.getY() + 1.0) + off.y;
             this.anchorZ = this.anchorPos.getZ() + off.z;
-            for (int c = 0; c < this.chunkCount; c++) {
-                this.colorChunks[c] = new BakedVoxelMesh(128);
-                this.shadowChunks[c] = new BakedVoxelMesh(64);
-            }
         }
     }
 
     private static final Map<BlockPos, Entry> ENTRIES = new ConcurrentHashMap<>();
     private static final Set<BlockPos> DYNAMIC_BLOCKS = ConcurrentHashMap.newKeySet();
-    private static final VoxelField SCRATCH_FIELD = new VoxelField();
-    private static final VoxelMesher VOXEL_MESHER = new VoxelMesher();
+    private static final List<RetiringColumn> RETIRING = new ArrayList<>(32);
     private static final EntitySample[] ENTITY_POOL = new EntitySample[ENTITY_POOL_CAP];
     private static int entityCount;
     private static final List<BlockPos> DIRTY_SCRATCH = new ArrayList<>(32);
@@ -143,6 +170,7 @@ public final class VoxHangingPlantService {
     public static void clear() {
         ENTRIES.clear();
         DYNAMIC_BLOCKS.clear();
+        RETIRING.clear();
         scanCursor = 0;
     }
 
@@ -152,10 +180,34 @@ public final class VoxHangingPlantService {
         }
     }
 
-    public static void clearTextures() {
-        for (Entry e : ENTRIES.values()) {
-            e.meshedOnce = false;
+    public static void reconcileConfig(Minecraft mc) {
+        if (ENTRIES.isEmpty()) {
+            return;
         }
+        DIRTY_SCRATCH.clear();
+        Iterator<Map.Entry<BlockPos, Entry>> it = ENTRIES.entrySet().iterator();
+        while (it.hasNext()) {
+            Entry e = it.next().getValue();
+            boolean valid = true;
+            for (BlockState s : e.states) {
+                if (classify(s) == null) {
+                    valid = false;
+                    break;
+                }
+            }
+            if (!valid) {
+                retireEntry(e);
+                it.remove();
+                removeDynamicBlocks(e, DIRTY_SCRATCH);
+            }
+        }
+        if (!DIRTY_SCRATCH.isEmpty()) {
+            DynamicBlockRegistry.markSectionsDirtyBatch(mc, DIRTY_SCRATCH);
+        }
+    }
+
+    public static void clearTextures() {
+        // Plate geometry comes directly from StaticVoxelShellBuilder on resource reload.
     }
 
     public static boolean isDynamicBlock(BlockPos pos) {
@@ -163,6 +215,15 @@ public final class VoxHangingPlantService {
     }
 
     public static void tick(Minecraft mc, ClientLevel level, double timeSec, double dt, long simTick) {
+        if (!RETIRING.isEmpty()) {
+            Iterator<RetiringColumn> rIt = RETIRING.iterator();
+            while (rIt.hasNext()) {
+                if (--rIt.next().ttl <= 0) {
+                    rIt.remove();
+                }
+            }
+        }
+
         ReVoxQuality quality = ReVoxEngine.qualityPreset();
         if (quality == ReVoxQuality.OFF || !VoxelSwayConfigState.isHangingPlantsActive()) {
             if (!ENTRIES.isEmpty() || !DYNAMIC_BLOCKS.isEmpty()) {
@@ -228,23 +289,19 @@ public final class VoxHangingPlantService {
             DynamicBlockRegistry.markSectionsDirtyBatch(mc, DIRTY_SCRATCH);
         }
 
-        // 4. Snapshot nearby moving living entities once, then refresh light + step & bake.
+        // 4. Snapshot nearby moving living entities once, refresh per-segment light, and step physics.
         boolean entityPush = ReVoxEngine.playerPush();
         if (entityPush) {
             collectNearbyEntities(level, mc.player);
         }
 
         for (Entry e : ENTRIES.values()) {
-            if (!e.meshedOnce || ((simTick + e.instanceHash) & 3L) == 0L) {
-                int midOffset = e.length / 2;
-                int ly = e.upward ? (e.anchorPos.getY() + midOffset) : (e.anchorPos.getY() - midOffset);
-                LIGHT_POS.set(e.anchorPos.getX(), ly, e.anchorPos.getZ());
-                e.cachedPackedLight = level.hasChunkAt(LIGHT_POS)
-                        ? LevelRenderer.getLightColor(level, LIGHT_POS)
-                        : LightTexture.FULL_BRIGHT;
+            if (!e.initialized || ((simTick + e.instanceHash) & 3L) == 0L) {
+                refreshSegmentLights(level, e);
+                e.initialized = true;
             }
             boolean highDetail = distSqToPlayer(e, mc.player) <= 14.0 * 14.0;
-            if (e.meshedOnce && ((simTick + e.instanceHash) & (highDetail ? 1L : 3L)) != 0L) {
+            if (((simTick + e.instanceHash) & (highDetail ? 1L : 3L)) != 0L) {
                 continue;
             }
             double stepDt = highDetail ? dt * 2.0 : dt * 4.0;
@@ -252,28 +309,73 @@ public final class VoxHangingPlantService {
                 stepDt = 0.1;
             }
             double midY = e.upward ? (e.anchorY + e.length * 0.5) : (e.anchorY - e.length * 0.5);
-            float[] wind = VoxelSwayClientRuntime.sampleWind(
-                    level, e.anchorX + 0.5, midY, e.anchorZ + 0.5, timeSec);
-            e.solver.step(wind[0], wind[1], wind[2], timeSec, stepDt);
-            if (entityPush) {
-                applyEntityPush(e);
+            boolean indoorWindless = VoxelSwayClientRuntime.isIndoorWindless(level, e.anchorPos);
+            float[] wind = indoorWindless
+                    ? null
+                    : VoxelSwayClientRuntime.sampleWind(level, e.anchorX + 0.5, midY, e.anchorZ + 0.5, timeSec);
+            float wx = wind != null ? wind[0] : 0.0f;
+            float wy = wind != null ? wind[1] : 0.0f;
+            float wz = wind != null ? wind[2] : 0.0f;
+            boolean pushed = entityPush && applyEntityPush(e);
+            boolean calm = indoorWindless || (Math.abs(wx) < 1.0e-3f && Math.abs(wz) < 1.0e-3f);
+            boolean nearRest = Math.abs(e.solver.tiltX()) < 1.0e-4 && Math.abs(e.solver.tiltZ()) < 1.0e-4
+                    && Math.abs(e.stableTipX) < 1.0e-4 && Math.abs(e.stableTipZ) < 1.0e-4;
+            if (calm && !pushed && nearRest) {
+                if (e.calmTicks >= 20) {
+                    continue;
+                }
+                e.calmTicks++;
+            } else {
+                e.calmTicks = 0;
             }
-            if (!e.meshedOnce || e.solver.wasStableChanged()) {
-                remeshEntry(e);
-                e.meshedOnce = true;
+            e.solver.step(wx, wy, wz, timeSec, stepDt);
+            updateStableTip(e);
+        }
+    }
+
+    private static void refreshSegmentLights(ClientLevel level, Entry e) {
+        for (int i = 0; i < e.length; i++) {
+            int wy = e.upward ? (e.anchorPos.getY() + i) : (e.anchorPos.getY() - i);
+            LIGHT_POS.set(e.anchorPos.getX(), wy, e.anchorPos.getZ());
+            int packed = level.hasChunkAt(LIGHT_POS)
+                    ? LevelRenderer.getLightColor(level, LIGHT_POS)
+                    : LightTexture.FULL_BRIGHT;
+            // Preserve bright glow-berry illumination in dark caves.
+            if (e.kind == PlantKind.CAVE_VINE
+                    && e.states[i].hasProperty(CaveVines.BERRIES)
+                    && e.states[i].getValue(CaveVines.BERRIES)) {
+                int blockL = Math.max(14, LightTexture.block(packed));
+                int skyL = LightTexture.sky(packed);
+                packed = LightTexture.pack(blockL, skyL);
             }
+            e.segLights[i] = packed;
+        }
+    }
+
+    private static void updateStableTip(Entry e) {
+        double rawTx = e.solver.stableTiltX();
+        double rawTz = e.solver.stableTiltZ();
+        double mag = Math.sqrt(rawTx * rawTx + rawTz * rawTz);
+        double clampedMag = Math.min(mag, MAX_SWING_RAD);
+        double scale = mag > 1e-9 ? (clampedMag / mag) : 0.0;
+        double tx = rawTx * scale;
+        double tz = rawTz * scale;
+        if (e.kind == PlantKind.VINE) {
+            e.stableTipX = Math.sin(tx) * Math.min(e.length, 3.0) * 0.35;
+            e.stableTipZ = Math.sin(tz) * Math.min(e.length, 3.0) * 0.35;
+            e.stableYComp = 1.0f;
+        } else {
+            e.stableTipX = Math.sin(tx) * e.length;
+            e.stableTipZ = Math.sin(tz) * e.length;
+            e.stableYComp = (float) Math.cos(clampedMag * 0.65);
         }
     }
 
     private static void retireEntry(Entry e) {
-        if (!e.meshedOnce) {
-            return;
+        if (RETIRING.size() >= MAX_RETIRING) {
+            RETIRING.remove(0);
         }
-        float midY = e.upward ? (e.length * 0.5f) : (-e.length * 0.5f);
-        float radius = e.length * 0.5f + 1.0f;
-        boolean rot45 = e.kind != PlantKind.VINE;
-        DynamicBlockRegistry.retireChunks(e.colorChunks, e.shadowChunks, e.chunkCount,
-                e.anchorX, e.anchorY, e.anchorZ, midY, radius, e.cachedPackedLight, true, rot45);
+        RETIRING.add(new RetiringColumn(e));
     }
 
     private static int maxEntriesFor(ReVoxQuality quality) {
@@ -404,6 +506,8 @@ public final class VoxHangingPlantService {
             }
         }
         Entry entry = new Entry(traced, sampleTints(mc, level, traced), simTick);
+        refreshSegmentLights(level, entry);
+        entry.initialized = true;
         addDynamicBlocks(entry, dirtyOut);
         ENTRIES.put(entry.anchorPos, entry);
     }
@@ -442,7 +546,6 @@ public final class VoxHangingPlantService {
             return new TracedColumn(bottomPos, kind, true, ordered, new boolean[ordered.length], Vec3.ZERO);
         }
 
-        // Downward hanging families: CAVE_VINE, WEEPING_VINE, VINE.
         if (classify(level.getBlockState(tipPos.below())) == kind) {
             return null;
         }
@@ -463,7 +566,7 @@ public final class VoxHangingPlantService {
             curState = level.getBlockState(cursor);
         }
 
-        // Fully wall-pinned vines do not sway; keep them vanilla so they never waste budget or shift.
+        // Fully wall-pinned vines do not sway; static stacked voxel shell already renders them in 3D.
         if (kind == PlantKind.VINE && !anyUnpinned) {
             return null;
         }
@@ -596,7 +699,9 @@ public final class VoxHangingPlantService {
     }
 
     private static PlantKind classify(BlockState state) {
-        if (state == null) {
+        if (state == null
+                || VoxelSwayConfigState.isBlockBlacklisted(state)
+                || !StaticVoxelShellBuilder.hasCachedPlates(state)) {
             return null;
         }
         Block b = state.getBlock();
@@ -696,10 +801,11 @@ public final class VoxHangingPlantService {
         }
     }
 
-    private static void applyEntityPush(Entry e) {
+    private static boolean applyEntityPush(Entry e) {
         if (entityCount == 0) {
-            return;
+            return false;
         }
+        boolean pushed = false;
         double cx = e.anchorX + 0.5;
         double cz = e.anchorZ + 0.5;
         double minY = e.upward ? e.anchorY : e.anchorY - e.length;
@@ -713,126 +819,82 @@ public final class VoxHangingPlantService {
             double dz = s.z - cz;
             if (dx * dx + dz * dz <= 1.35 * 1.35) {
                 e.solver.applyImpulse(s.vx * 0.14, s.vz * 0.14);
+                pushed = true;
             }
         }
+        return pushed;
     }
 
-    private static void remeshEntry(Entry e) {
-        double rawTx = e.solver.stableTiltX();
-        double rawTz = e.solver.stableTiltZ();
-        double mag = Math.sqrt(rawTx * rawTx + rawTz * rawTz);
-        double clampedMag = Math.min(mag, MAX_SWING_RAD);
-        double scale = mag > 1e-9 ? (clampedMag / mag) : 0.0;
-        double tx = rawTx * scale;
-        double tz = rawTz * scale;
-        double yComp = Math.cos(clampedMag * 0.65);
-
-        if (e.kind == PlantKind.VINE) {
-            double vineTipX = Math.sin(tx) * Math.min(e.length, 3.0) * 0.35;
-            double vineTipZ = Math.sin(tz) * Math.min(e.length, 3.0) * 0.35;
-            for (int c = 0; c < e.chunkCount; c++) {
-                int iStart = c * 2;
-                int iEnd = Math.min(e.length, iStart + 2);
-                int originVy = -(iStart * 16 + 34);
-                SCRATCH_FIELD.reset(-8, originVy, -8);
-                for (int i = iStart; i < iEnd; i++) {
-                    BlockState s = e.states[i];
-                    int[] tex16 = PlantTextureCache.getTexture16(s);
-                    boolean n = s.hasProperty(VineBlock.NORTH) && s.getValue(VineBlock.NORTH);
-                    boolean so = s.hasProperty(VineBlock.SOUTH) && s.getValue(VineBlock.SOUTH);
-                    boolean ea = s.hasProperty(VineBlock.EAST) && s.getValue(VineBlock.EAST);
-                    boolean w = s.hasProperty(VineBlock.WEST) && s.getValue(VineBlock.WEST);
-                    boolean u = s.hasProperty(VineBlock.UP) && s.getValue(VineBlock.UP);
-                    PlantTextureCache.rasterizeVineFace(
-                            SCRATCH_FIELD, tex16, e.tints[i], n, so, ea, w, u,
-                            -(i + 1.0), vineTipX, vineTipZ, i, e.length, e.wallPinned[i]);
-                }
-                VOXEL_MESHER.meshWithShadow(SCRATCH_FIELD, e.colorChunks[c], e.shadowChunks[c]);
-            }
-            return;
-        }
-
-        double worldTipX = Math.sin(tx) * e.length;
-        double worldTipZ = Math.sin(tz) * e.length;
-        // Transform tip sway into -45 deg local frame so +45 deg Y submit restores exact world sway.
-        double tipOffX = (worldTipX - worldTipZ) * VoxelSwayClientRuntime.INV_SQRT2;
-        double tipOffZ = (worldTipX + worldTipZ) * VoxelSwayClientRuntime.INV_SQRT2;
-        boolean ceilingHung = !e.upward;
-
-        for (int c = 0; c < e.chunkCount; c++) {
-            int iStart = c * 2;
-            int iEnd = Math.min(e.length, iStart + 2);
-
-            double s0 = iStart / (double) e.length;
-            double s1 = iEnd / (double) e.length;
-            double f0 = 0.35 * s0 + 0.65 * s0 * s0;
-            double f1 = 0.35 * s1 + 0.65 * s1 * s1;
-            double minDx = Math.min(tipOffX * f0, tipOffX * f1);
-            double minDz = Math.min(tipOffZ * f0, tipOffZ * f1);
-            double minPy = ceilingHung ? (-iEnd * yComp) : (iStart * yComp);
-
-            int originVx = (int) Math.floor(minDx * 16.0) - 2;
-            int originVy = (int) Math.floor(minPy * 16.0) - 2;
-            int originVz = (int) Math.floor(minDz * 16.0) - 2;
-            SCRATCH_FIELD.reset(originVx, originVy, originVz);
-
-            for (int i = iStart; i < iEnd; i++) {
-                BlockState segState = e.states[i];
-                int[] tex16 = PlantTextureCache.getTexture16(segState);
-                boolean emissiveBerries = e.kind == PlantKind.CAVE_VINE
-                        && segState.hasProperty(CaveVines.BERRIES)
-                        && segState.getValue(CaveVines.BERRIES);
-                PlantTextureCache.rasterizeCrossPlantSegment(
-                        SCRATCH_FIELD, tex16, e.tints[i],
-                        tipOffX, tipOffZ, 0.0, yComp,
-                        i, e.length, ceilingHung, emissiveBerries);
-            }
-            VOXEL_MESHER.meshWithShadow(SCRATCH_FIELD, e.colorChunks[c], e.shadowChunks[c]);
-        }
-    }
-
-    public static void render(WorldPassBatch batch) {
-        if (!VoxelSwayConfigState.isHangingPlantsActive()
-                || ENTRIES.isEmpty() || !batch.hasServiceBudget()) {
+    public static void renderShells(ShellBatch batch, Vec3 camPos,
+                                    float lookX, float lookY, float lookZ, boolean cullBehind) {
+        boolean active = VoxelSwayConfigState.isHangingPlantsActive();
+        if ((!active || ENTRIES.isEmpty()) && RETIRING.isEmpty()) {
             return;
         }
         double maxDistSq = batch.shadowPass ? (16.0 * 16.0) : (24.0 * 24.0);
-        for (Entry e : ENTRIES.values()) {
-            if (!e.meshedOnce) {
-                continue;
-            }
-            if (!batch.hasServiceBudget()) {
-                break;
-            }
-            float offX = (float) (e.anchorX - batch.camPos.x);
-            float offY = (float) (e.anchorY - batch.camPos.y);
-            float offZ = (float) (e.anchorZ - batch.camPos.z);
-            float halfSpan = e.length * 0.5f;
-            float midOffY = e.upward ? (offY + halfSpan) : (offY - halfSpan);
-            if (!batch.isVisible(offX + 0.5f, midOffY, offZ + 0.5f, halfSpan + 1.0f, maxDistSq)) {
-                continue;
-            }
-            boolean rot45 = e.kind != PlantKind.VINE;
-            for (int c = 0; c < e.chunkCount; c++) {
-                BakedVoxelMesh mesh = batch.shadowPass ? e.shadowChunks[c] : e.colorChunks[c];
-                if (rot45) {
-                    batch.submitRotated45(mesh, e.cachedPackedLight, offX, offY, offZ);
-                } else {
-                    batch.submit(mesh, e.cachedPackedLight, offX, offY, offZ);
+
+        if (active) {
+            for (Entry e : ENTRIES.values()) {
+                float offX = (float) (e.anchorX - camPos.x);
+                float offY = (float) (e.anchorY - camPos.y);
+                float offZ = (float) (e.anchorZ - camPos.z);
+                float midY = e.upward ? (e.length * 0.5f) : (-e.length * 0.5f);
+                float radius = e.length * 0.5f + 1.0f;
+                if (!isVisible(offX + 0.5f, offY + midY, offZ + 0.5f, radius, maxDistSq,
+                        lookX, lookY, lookZ, cullBehind)) {
+                    continue;
+                }
+                for (int i = 0; i < e.length; i++) {
+                    StackedShellRenderer.emitSteppedSegment(batch, e.states[i], offX, offY, offZ,
+                            e.stableTipX, e.stableTipZ, e.stableYComp, i, e.length,
+                            !e.upward, e.wallPinned[i], e.tints[i], e.segLights[i], false);
                 }
             }
         }
+
+        for (int rIdx = 0; rIdx < RETIRING.size(); rIdx++) {
+            RetiringColumn r = RETIRING.get(rIdx);
+            float offX = (float) (r.anchorX - camPos.x);
+            float offY = (float) (r.anchorY - camPos.y);
+            float offZ = (float) (r.anchorZ - camPos.z);
+            if (offX * offX + offY * offY + offZ * offZ > maxDistSq) {
+                continue;
+            }
+            for (int i = 0; i < r.states.length; i++) {
+                StackedShellRenderer.emitSteppedSegment(batch, r.states[i], offX, offY, offZ,
+                        r.tipOffX, r.tipOffZ, r.yComp, i, r.states.length,
+                        !r.upward, r.wallPinned[i], r.tints[i], r.lights[i], false);
+            }
+        }
+    }
+
+    private static boolean isVisible(float cx, float cy, float cz, float boundRadius, double maxDistSq,
+                                     float lookX, float lookY, float lookZ, boolean cullBehind) {
+        double distSq = (double) cx * cx + (double) cy * cy + (double) cz * cz;
+        double maxR = Math.sqrt(maxDistSq) + boundRadius;
+        if (distSq > maxR * maxR) {
+            return false;
+        }
+        if (cullBehind) {
+            double nearGuard = boundRadius + 2.5;
+            if (distSq > nearGuard * nearGuard) {
+                double dot = cx * lookX + cy * lookY + cz * lookZ;
+                if (dot < -0.25 * Math.sqrt(distSq) - boundRadius) {
+                    return false;
+                }
+            }
+        }
+        return true;
     }
 
     private static double distSqToPlayer(Entry e, Player player) {
         return distSqToPlayer(e.anchorPos, e.upward, e.length, player);
     }
 
-    private static double distSqToPlayer(BlockPos anchor, boolean upward, int len, Player player) {
-        double dx = (anchor.getX() + 0.5) - player.getX();
-        double midY = upward ? (anchor.getY() + len * 0.5) : (anchor.getY() + 1.0 - len * 0.5);
-        double dy = midY - player.getY();
-        double dz = (anchor.getZ() + 0.5) - player.getZ();
+    private static double distSqToPlayer(BlockPos anchorPos, boolean upward, int len, Player player) {
+        double dx = (anchorPos.getX() + 0.5) - player.getX();
+        double dy = (upward ? (anchorPos.getY() + len * 0.5) : (anchorPos.getY() + 1.0 - len * 0.5)) - player.getY();
+        double dz = (anchorPos.getZ() + 0.5) - player.getZ();
         return dx * dx + dy * dy + dz * dz;
     }
 }

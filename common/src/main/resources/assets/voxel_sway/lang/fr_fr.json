@@ -24,6 +24,12 @@
   "voxel_sway.configuration.cobwebs.tooltip": "Revoxélise les toiles d’araignée avec un léger frémissement au vent et un affaissement au contact des entités (Auto cède à Physics Mod).",
   "voxel_sway.configuration.foliageParting": "Écartement du feuillage",
   "voxel_sway.configuration.foliageParting.tooltip": "Écarte l’herbe, les fleurs et les cultures proches en voxels 1/16 au passage des joueurs et créatures avant qu'elles ne reprennent leur forme (Auto cède à Physics Mod).",
+  "voxel_sway.configuration.static3dVoxelBlocks": "Blocs 3D voxel statiques",
+  "voxel_sway.configuration.static3dVoxelBlocks.tooltip": "Affiche les chaînes, maillons de lanternes suspendues et plantes croisées/plates avec une épaisseur 3D de 1/16 de voxel dès les chunks de terrain.",
+  "voxel_sway.configuration.moddedCrossBlocks": "Plantes croisées et cultures de mods",
+  "voxel_sway.configuration.moddedCrossBlocks.tooltip": "Détecte automatiquement les plantes en croix (X), cultures en grille (#) et sous-classes de ChainBlock d'autres mods pour le relief 1/16 voxel et l'écartement.",
+  "voxel_sway.configuration.blockBlacklist": "Liste d'exclusion de blocs",
+  "voxel_sway.configuration.blockBlacklist.tooltip": "Identifiants de blocs exclus des coques 3D voxel et du balancement dynamique ('modid:block_name' ou joker 'modid:*').",
   "voxel_sway.toggle.auto": "Auto",
   "voxel_sway.toggle.force_on": "Forcer activé",
   "voxel_sway.toggle.off": "Désactivé"

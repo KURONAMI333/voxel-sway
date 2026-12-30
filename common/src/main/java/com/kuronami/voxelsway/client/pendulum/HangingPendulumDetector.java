@@ -1,5 +1,6 @@
 package com.kuronami.voxelsway.client.pendulum;
 
+import com.kuronami.voxelsway.client.config.VoxelSwayConfigState;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.world.level.BlockGetter;
@@ -33,6 +34,7 @@ public final class HangingPendulumDetector {
     public static boolean isVerticalChain(BlockState state) {
         return state != null
                 && state.is(Blocks.CHAIN)
+                && !VoxelSwayConfigState.isBlockBlacklisted(state)
                 && state.hasProperty(ChainBlock.AXIS)
                 && state.getValue(ChainBlock.AXIS) == Direction.Axis.Y;
     }
@@ -40,6 +42,7 @@ public final class HangingPendulumDetector {
     public static boolean isHangingLantern(BlockState state) {
         return state != null
                 && (state.is(Blocks.LANTERN) || state.is(Blocks.SOUL_LANTERN))
+                && !VoxelSwayConfigState.isBlockBlacklisted(state)
                 && state.hasProperty(LanternBlock.HANGING)
                 && state.getValue(LanternBlock.HANGING);
     }

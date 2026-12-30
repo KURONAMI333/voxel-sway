@@ -24,6 +24,12 @@
   "voxel_sway.configuration.cobwebs.tooltip": "将蜘蛛网以 1/16 体素重构，呈现微风轻颤与实体触碰时的下垂形变（自动模式会礼让 Physics Mod）。",
   "voxel_sway.configuration.foliageParting": "草木拨开",
   "voxel_sway.configuration.foliageParting.tooltip": "当玩家或生物经过附近草丛、花朵与作物时将其临时体素化并向两侧拨开，离开后弹性复原（自动模式会礼让 Physics Mod）。",
+  "voxel_sway.configuration.static3dVoxelBlocks": "静态 3D 体素方块",
+  "voxel_sway.configuration.static3dVoxelBlocks.tooltip": "直接在地形区块中以 1/16 体素 3D 厚度渲染锁链、悬挂灯笼链环及十字/平面植物。",
+  "voxel_sway.configuration.moddedCrossBlocks": "自动适配模组十字与作物方块",
+  "voxel_sway.configuration.moddedCrossBlocks.tooltip": "自动检测其他模组的十字（X）植物、井字（#）作物及 ChainBlock 子类，支持 1/16 体素立体化与拨开效果。",
+  "voxel_sway.configuration.blockBlacklist": "方块黑名单",
+  "voxel_sway.configuration.blockBlacklist.tooltip": "排除在 3D 体素化与动态摆动之外的方块 ID 列表（支持精确 'modid:block_name' 与通配符 'modid:*'）。",
   "voxel_sway.toggle.auto": "自动",
   "voxel_sway.toggle.force_on": "强制开启",
   "voxel_sway.toggle.off": "关闭"

@@ -1,13 +1,10 @@
 package com.kuronami.voxelsway.client.plant;
 
 import com.kuronami.revox.api.ReVoxQuality;
-import com.kuronami.revox.core.grid.VoxelField;
-import com.kuronami.revox.core.mesh.BakedVoxelMesh;
-import com.kuronami.revox.core.mesh.VoxelMesher;
 import com.kuronami.revox.impl.client.ReVoxEngine;
-import com.kuronami.voxelsway.client.VoxelSwayClientRuntime;
-import com.kuronami.voxelsway.client.VoxelSwayClientRuntime.WorldPassBatch;
 import com.kuronami.voxelsway.client.config.VoxelSwayConfigState;
+import com.kuronami.voxelsway.client.model.StaticVoxelShellBuilder;
+import com.kuronami.voxelsway.client.plant.StackedShellRenderer.ShellBatch;
 import java.util.ArrayList;
 import java.util.Iterator;
 import java.util.List;
@@ -16,8 +13,8 @@ import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
-import net.minecraft.util.LightCoordsUtil;
 import net.minecraft.core.BlockPos;
+import net.minecraft.util.LightCoordsUtil;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.player.Player;
@@ -32,14 +29,13 @@ import net.minecraft.world.phys.Vec3;
 
 /**
  * Simulates and renders underwater plants ({@code kelp}, {@code kelp_plant}, {@code seagrass},
- * {@code tall_seagrass}) with slow ocean-current waves ({@code omega ~ 0.85 rad/s}) and swimming
- * entity wake deflection. Rendered in {@code AFTER_BLOCK_ENTITIES} before translucent water so
- * depth occlusion stays intact with zero Z-fighting.
+ * {@code tall_seagrass}, and live corals) with slow ocean-current waves and swimming entity wake
+ * deflection using the static stacked voxel shell + 16-band {@code 1/16}-voxel staircase shift
+ * (MC 26.3).
  */
 public final class VoxUnderwaterPlantService {
 
     private static final int MAX_KELP_BLOCKS = 8;
-    private static final int MAX_CHUNKS = 4;
     private static final int CHUNKS_PER_TICK = 3;
     private static final double SCAN_RADIUS = 20.0;
     private static final double EXIT_RADIUS = 24.0;
@@ -47,16 +43,18 @@ public final class VoxUnderwaterPlantService {
     private static final double EXIT_RADIUS_SQ = EXIT_RADIUS * EXIT_RADIUS;
     private static final double CURRENT_OMEGA = 0.85;
     private static final double PHASE_SCALE = 0.35;
-    private static final double HYSTERESIS_BLOCKS = 1.0 / 16.0;
+    private static final double HYSTERESIS_BLOCKS = 0.70 / 16.0;
     private static final double EVICT_MARGIN_BLOCKS = 3.0;
     private static final long EVICT_GRACE_TICKS = 40L;
     private static final int MAX_EVICTIONS_PER_TICK = 1;
     private static final int ENTITY_POOL_CAP = 32;
+    private static final int MAX_RETIRING = 128;
 
     private enum Kind {
         KELP,
         SEAGRASS,
-        TALL_SEAGRASS
+        TALL_SEAGRASS,
+        CORAL
     }
 
     private record ValidatedColumn(BlockPos bottomPos, BlockState[] states) {
@@ -66,46 +64,61 @@ public final class VoxUnderwaterPlantService {
         double x, y, z, vx, vz;
     }
 
+    private static final class RetiringPlant {
+        final BlockState[] states;
+        final double wx;
+        final double wy;
+        final double wz;
+        final double tipX;
+        final double tipZ;
+        final float yComp;
+        final int packedLight;
+        int ttl = DynamicBlockRegistry.RETIRE_TTL_TICKS;
+
+        RetiringPlant(Entry e) {
+            this.states = e.states;
+            this.wx = e.bottomPos.getX() + e.visualOffset.x;
+            this.wy = e.bottomPos.getY() + e.visualOffset.y;
+            this.wz = e.bottomPos.getZ() + e.visualOffset.z;
+            this.tipX = e.stableTipX;
+            this.tipZ = e.stableTipZ;
+            this.yComp = e.stableYComp;
+            this.packedLight = e.cachedPackedLight;
+        }
+    }
+
     private static final class Entry {
         final BlockPos bottomPos;
         final Kind kind;
         final int length;
-        final int chunkCount;
         final int instanceHash;
         final long createdTick;
         final BlockState[] states;
         final Vec3 visualOffset;
-        final BakedVoxelMesh[] colorChunks = new BakedVoxelMesh[MAX_CHUNKS];
-        final BakedVoxelMesh[] shadowChunks = new BakedVoxelMesh[MAX_CHUNKS];
         int cachedPackedLight = LightCoordsUtil.FULL_BRIGHT;
         double pushX;
         double pushZ;
         double velX;
         double velZ;
-        double meshedTipX;
-        double meshedTipZ;
-        boolean meshedOnce;
+        double stableTipX;
+        double stableTipZ;
+        float stableYComp = 1.0f;
+        boolean initialized;
 
         Entry(BlockPos bottomPos, Kind kind, BlockState[] states, Vec3 visualOffset, long createdTick) {
             this.bottomPos = bottomPos;
             this.kind = kind;
             this.states = states;
             this.length = states.length;
-            this.chunkCount = (this.length + 1) / 2;
             this.visualOffset = visualOffset;
             this.createdTick = createdTick;
             this.instanceHash = bottomPos.hashCode();
-            for (int c = 0; c < this.chunkCount; c++) {
-                this.colorChunks[c] = new BakedVoxelMesh(128);
-                this.shadowChunks[c] = new BakedVoxelMesh(64);
-            }
         }
     }
 
     private static final Map<BlockPos, Entry> ENTRIES = new ConcurrentHashMap<>();
     private static final Set<BlockPos> DYNAMIC_BLOCKS = ConcurrentHashMap.newKeySet();
-    private static final VoxelField SCRATCH_FIELD = new VoxelField();
-    private static final VoxelMesher VOXEL_MESHER = new VoxelMesher();
+    private static final List<RetiringPlant> RETIRING = new ArrayList<>(32);
     private static final EntitySample[] ENTITY_POOL = new EntitySample[ENTITY_POOL_CAP];
     private static int entityCount;
     private static final List<BlockPos> DIRTY_SCRATCH = new ArrayList<>(32);
@@ -125,6 +138,7 @@ public final class VoxUnderwaterPlantService {
     public static void clear() {
         ENTRIES.clear();
         DYNAMIC_BLOCKS.clear();
+        RETIRING.clear();
         scanCursor = 0;
     }
 
@@ -134,10 +148,38 @@ public final class VoxUnderwaterPlantService {
         }
     }
 
-    public static void clearTextures() {
-        for (Entry e : ENTRIES.values()) {
-            e.meshedOnce = false;
+    public static void reconcileConfig(Minecraft mc) {
+        if (ENTRIES.isEmpty()) {
+            return;
         }
+        DIRTY_SCRATCH.clear();
+        Iterator<Map.Entry<BlockPos, Entry>> it = ENTRIES.entrySet().iterator();
+        while (it.hasNext()) {
+            Entry e = it.next().getValue();
+            boolean valid = true;
+            for (BlockState s : e.states) {
+                if (!isEligibleUnderwater(s)) {
+                    valid = false;
+                    break;
+                }
+            }
+            if (!valid) {
+                retireEntry(e);
+                it.remove();
+                removeDynamicBlocks(e, DIRTY_SCRATCH);
+            }
+        }
+        if (!DIRTY_SCRATCH.isEmpty()) {
+            DynamicBlockRegistry.markSectionsDirtyBatch(mc, DIRTY_SCRATCH);
+        }
+    }
+
+    private static boolean isEligibleUnderwater(BlockState state) {
+        return DynamicBlockTargets.isUnderwaterPlant(state)
+                && StaticVoxelShellBuilder.hasCachedPlates(state);
+    }
+
+    public static void clearTextures() {
     }
 
     public static boolean isDynamicBlock(BlockPos pos) {
@@ -145,6 +187,15 @@ public final class VoxUnderwaterPlantService {
     }
 
     public static void tick(Minecraft mc, ClientLevel level, double timeSec, double dt, long simTick) {
+        if (!RETIRING.isEmpty()) {
+            Iterator<RetiringPlant> rIt = RETIRING.iterator();
+            while (rIt.hasNext()) {
+                if (--rIt.next().ttl <= 0) {
+                    rIt.remove();
+                }
+            }
+        }
+
         ReVoxQuality quality = ReVoxEngine.qualityPreset();
         if (quality == ReVoxQuality.OFF || !VoxelSwayConfigState.isUnderwaterPlantsActive()) {
             if (!ENTRIES.isEmpty() || !DYNAMIC_BLOCKS.isEmpty()) {
@@ -159,7 +210,6 @@ public final class VoxUnderwaterPlantService {
         DIRTY_SCRATCH.clear();
         evictionsThisTick = 0;
 
-        // 1. Validate active entries & detect growth/destruction immediately (smooth kelp upward shift).
         List<Entry> replacements = null;
         Iterator<Map.Entry<BlockPos, Entry>> it = ENTRIES.entrySet().iterator();
         while (it.hasNext()) {
@@ -202,34 +252,32 @@ public final class VoxUnderwaterPlantService {
             }
         }
 
-        // 2. Enforce budget cap (LOW=32, STANDARD=64, HIGH=96).
         int maxEntries = maxEntriesFor(quality);
         if (ENTRIES.size() > maxEntries) {
             trimToBudget(mc.player, maxEntries, DIRTY_SCRATCH);
         }
 
-        // 3. Distributed rolling chunk scan (max 3 chunks/tick).
         scanRolling(level, mc.player, maxEntries, simTick, DIRTY_SCRATCH);
 
         if (!DIRTY_SCRATCH.isEmpty()) {
             DynamicBlockRegistry.markSectionsDirtyBatch(mc, DIRTY_SCRATCH);
         }
 
-        // 4. Snapshot nearby moving entities once, then refresh light & simulate currents + wake push.
         boolean entityPush = ReVoxEngine.playerPush();
         if (entityPush) {
             collectNearbyEntities(level, mc.player);
         }
 
         for (Entry e : ENTRIES.values()) {
-            if (!e.meshedOnce || ((simTick + e.instanceHash) & 3L) == 0L) {
+            if (!e.initialized || ((simTick + e.instanceHash) & 3L) == 0L) {
                 LIGHT_POS.set(e.bottomPos.getX(), e.bottomPos.getY() + e.length / 2, e.bottomPos.getZ());
                 e.cachedPackedLight = level.hasChunkAt(LIGHT_POS)
                         ? LightCoordsUtil.getLightCoords(level, LIGHT_POS)
                         : LightCoordsUtil.FULL_BRIGHT;
+                e.initialized = true;
             }
             boolean highDetail = distSqToPlayer(e, mc.player) <= 12.0 * 12.0;
-            if (e.meshedOnce && ((simTick + e.instanceHash) & (highDetail ? 1L : 3L)) != 0L) {
+            if (((simTick + e.instanceHash) & (highDetail ? 1L : 3L)) != 0L) {
                 continue;
             }
             double stepDt = highDetail ? dt * 2.0 : dt * 4.0;
@@ -257,7 +305,7 @@ public final class VoxUnderwaterPlantService {
 
             double phase = PHASE_SCALE * (e.bottomPos.getX() + e.bottomPos.getZ());
             double phaseCross = PHASE_SCALE * (e.bottomPos.getX() - e.bottomPos.getZ());
-            double amp = Math.min(1.35, 0.16 * e.length);
+            double amp = e.kind == Kind.CORAL ? 0.09 : Math.min(1.35, 0.16 * e.length);
             double curX = amp * (0.78 * Math.sin(CURRENT_OMEGA * timeSec + phase)
                     + 0.22 * Math.sin(1.45 * timeSec + phaseCross));
             double curZ = amp * (0.78 * Math.cos(0.75 * timeSec + phaseCross)
@@ -266,7 +314,7 @@ public final class VoxUnderwaterPlantService {
             double tipX = curX + e.pushX;
             double tipZ = curZ + e.pushZ;
 
-            double maxTip = Math.min(2.4, e.length * 0.32);
+            double maxTip = e.kind == Kind.CORAL ? 0.22 : Math.min(2.4, e.length * 0.32);
             double tipMag = Math.sqrt(tipX * tipX + tipZ * tipZ);
             if (tipMag > maxTip && tipMag > 1e-9) {
                 double s = maxTip / tipMag;
@@ -274,31 +322,24 @@ public final class VoxUnderwaterPlantService {
                 tipZ *= s;
             }
 
-            // Quantize tip displacement to 1/16 voxel grid to cut sub-voxel remesh churn.
-            double qTipX = Math.rint(tipX * 16.0) / 16.0;
-            double qTipZ = Math.rint(tipZ * 16.0) / 16.0;
-            double dx = qTipX - e.meshedTipX;
-            double dz = qTipZ - e.meshedTipZ;
-            if (!e.meshedOnce || dx * dx + dz * dz >= HYSTERESIS_BLOCKS * HYSTERESIS_BLOCKS) {
-                remeshEntry(e, qTipX, qTipZ);
-                e.meshedTipX = qTipX;
-                e.meshedTipZ = qTipZ;
-                e.meshedOnce = true;
+            if (Math.abs(tipX - e.stableTipX) >= HYSTERESIS_BLOCKS) {
+                e.stableTipX = Math.rint(tipX * 16.0) / 16.0;
             }
+            if (Math.abs(tipZ - e.stableTipZ) >= HYSTERESIS_BLOCKS) {
+                e.stableTipZ = Math.rint(tipZ * 16.0) / 16.0;
+            }
+            double angle = Math.atan2(
+                    Math.sqrt(e.stableTipX * e.stableTipX + e.stableTipZ * e.stableTipZ),
+                    Math.max(1, e.length));
+            e.stableYComp = (float) Math.cos(angle * 0.65);
         }
     }
 
     private static void retireEntry(Entry e) {
-        if (!e.meshedOnce) {
-            return;
+        if (RETIRING.size() >= MAX_RETIRING) {
+            RETIRING.remove(0);
         }
-        float halfSpan = e.length * 0.5f;
-        DynamicBlockRegistry.retireChunks(e.colorChunks, e.shadowChunks, e.chunkCount,
-                e.bottomPos.getX() + e.visualOffset.x,
-                e.bottomPos.getY() + e.visualOffset.y,
-                e.bottomPos.getZ() + e.visualOffset.z,
-                halfSpan, halfSpan + 1.0f,
-                e.cachedPackedLight, false, true);
+        RETIRING.add(new RetiringPlant(e));
     }
 
     private static int maxEntriesFor(ReVoxQuality quality) {
@@ -375,6 +416,9 @@ public final class VoxUnderwaterPlantService {
                     int wx = baseX + lx;
                     for (int lz = 0; lz < 16; lz++) {
                         BlockState state = section.getBlockState(lx, ly, lz);
+                        if (!isEligibleUnderwater(state)) {
+                            continue;
+                        }
                         Block b = state.getBlock();
                         if (b == Blocks.SEAGRASS) {
                             pos.set(wx, wy, baseZ + lz);
@@ -382,6 +426,13 @@ public final class VoxUnderwaterPlantService {
                                 continue;
                             }
                             tryRegister(level, player, maxEntries, pos.immutable(), Kind.SEAGRASS,
+                                    new BlockState[] { state }, simTick, dirtyOut);
+                        } else if (DynamicBlockTargets.isLiveCoral(state)) {
+                            pos.set(wx, wy, baseZ + lz);
+                            if (DYNAMIC_BLOCKS.contains(pos)) {
+                                continue;
+                            }
+                            tryRegister(level, player, maxEntries, pos.immutable(), Kind.CORAL,
                                     new BlockState[] { state }, simTick, dirtyOut);
                         } else if (b == Blocks.TALL_SEAGRASS) {
                             if (state.hasProperty(DoublePlantBlock.HALF)
@@ -391,7 +442,7 @@ public final class VoxUnderwaterPlantService {
                                     continue;
                                 }
                                 BlockState upper = level.getBlockState(pos.above());
-                                if (upper.is(Blocks.TALL_SEAGRASS)) {
+                                if (upper.is(Blocks.TALL_SEAGRASS) && isEligibleUnderwater(upper)) {
                                     tryRegister(level, player, maxEntries, pos.immutable(), Kind.TALL_SEAGRASS,
                                             new BlockState[] { state, upper }, simTick, dirtyOut);
                                 }
@@ -468,6 +519,11 @@ public final class VoxUnderwaterPlantService {
         }
         Vec3 off = states[0].getOffset(bottomPos);
         Entry entry = new Entry(bottomPos, kind, states, off, simTick);
+        LIGHT_POS.set(bottomPos.getX(), bottomPos.getY() + entry.length / 2, bottomPos.getZ());
+        entry.cachedPackedLight = level.hasChunkAt(LIGHT_POS)
+                ? LightCoordsUtil.getLightCoords(level, LIGHT_POS)
+                : LightCoordsUtil.FULL_BRIGHT;
+        entry.initialized = true;
         addDynamicBlocks(entry, dirtyOut);
         ENTRIES.put(bottomPos, entry);
     }
@@ -475,17 +531,25 @@ public final class VoxUnderwaterPlantService {
     private static ValidatedColumn validateExisting(ClientLevel level, Entry e) {
         if (e.kind == Kind.SEAGRASS) {
             BlockState s = level.getBlockState(e.bottomPos);
-            return s.is(Blocks.SEAGRASS) ? new ValidatedColumn(e.bottomPos, new BlockState[] { s }) : null;
+            return (s.is(Blocks.SEAGRASS) && isEligibleUnderwater(s))
+                    ? new ValidatedColumn(e.bottomPos, new BlockState[] { s })
+                    : null;
+        }
+        if (e.kind == Kind.CORAL) {
+            BlockState s = level.getBlockState(e.bottomPos);
+            return (DynamicBlockTargets.isLiveCoral(s) && isEligibleUnderwater(s))
+                    ? new ValidatedColumn(e.bottomPos, new BlockState[] { s })
+                    : null;
         }
         if (e.kind == Kind.TALL_SEAGRASS) {
             BlockState lower = level.getBlockState(e.bottomPos);
             BlockState upper = level.getBlockState(e.bottomPos.above());
-            if (!lower.is(Blocks.TALL_SEAGRASS) || !upper.is(Blocks.TALL_SEAGRASS)) {
+            if (!lower.is(Blocks.TALL_SEAGRASS) || !upper.is(Blocks.TALL_SEAGRASS)
+                    || !isEligibleUnderwater(lower) || !isEligibleUnderwater(upper)) {
                 return null;
             }
             return new ValidatedColumn(e.bottomPos, new BlockState[] { lower, upper });
         }
-        // KELP: if kelp grew past MAX_KELP_BLOCKS, slide bottomPos up smoothly instead of dropping.
         if (level.getBlockState(e.bottomPos.below()).isAir()) {
             return null;
         }
@@ -525,7 +589,9 @@ public final class VoxUnderwaterPlantService {
     }
 
     private static boolean isKelp(BlockState state) {
-        return state != null && (state.is(Blocks.KELP) || state.is(Blocks.KELP_PLANT));
+        return state != null
+                && (state.is(Blocks.KELP) || state.is(Blocks.KELP_PLANT))
+                && isEligibleUnderwater(state);
     }
 
     private static void addDynamicBlocks(Entry e, List<BlockPos> dirtyOut) {
@@ -615,61 +681,65 @@ public final class VoxUnderwaterPlantService {
         }
     }
 
-    private static void remeshEntry(Entry e, double worldTipX, double worldTipZ) {
-        double tipOffX = (worldTipX - worldTipZ) * VoxelSwayClientRuntime.INV_SQRT2;
-        double tipOffZ = (worldTipX + worldTipZ) * VoxelSwayClientRuntime.INV_SQRT2;
-        double angle = Math.atan2(Math.sqrt(tipOffX * tipOffX + tipOffZ * tipOffZ), Math.max(1, e.length));
-        double yComp = Math.cos(angle * 0.65);
+    public static void renderShells(ShellBatch batch, Vec3 camPos,
+                                    float lookX, float lookY, float lookZ, boolean cullBehind) {
+        boolean active = VoxelSwayConfigState.isUnderwaterPlantsActive();
+        if ((!active || ENTRIES.isEmpty()) && RETIRING.isEmpty()) {
+            return;
+        }
+        double maxDistSq = batch.shadowPass ? (16.0 * 16.0) : (24.0 * 24.0);
 
-        for (int c = 0; c < e.chunkCount; c++) {
-            int iStart = c * 2;
-            int iEnd = Math.min(e.length, iStart + 2);
-            double s0 = iStart / (double) e.length;
-            double s1 = iEnd / (double) e.length;
-            double f0 = 0.35 * s0 + 0.65 * s0 * s0;
-            double f1 = 0.35 * s1 + 0.65 * s1 * s1;
-            double minDx = Math.min(tipOffX * f0, tipOffX * f1);
-            double minDz = Math.min(tipOffZ * f0, tipOffZ * f1);
-            double minPy = iStart * yComp;
-
-            int originVx = (int) Math.floor(minDx * 16.0) - 2;
-            int originVy = (int) Math.floor(minPy * 16.0) - 2;
-            int originVz = (int) Math.floor(minDz * 16.0) - 2;
-            SCRATCH_FIELD.reset(originVx, originVy, originVz);
-
-            for (int i = iStart; i < iEnd; i++) {
-                int[] tex16 = PlantTextureCache.getTexture16(e.states[i]);
-                PlantTextureCache.rasterizeCrossPlantSegment(
-                        SCRATCH_FIELD, tex16, -1,
-                        tipOffX, tipOffZ, 0.0, yComp,
-                        i, e.length, false, false);
+        if (active) {
+            for (Entry e : ENTRIES.values()) {
+                float offX = (float) (e.bottomPos.getX() + e.visualOffset.x - camPos.x);
+                float offY = (float) (e.bottomPos.getY() + e.visualOffset.y - camPos.y);
+                float offZ = (float) (e.bottomPos.getZ() + e.visualOffset.z - camPos.z);
+                float halfSpan = e.length * 0.5f;
+                if (!isVisible(offX + 0.5f, offY + halfSpan, offZ + 0.5f, halfSpan + 1.0f, maxDistSq,
+                        lookX, lookY, lookZ, cullBehind)) {
+                    continue;
+                }
+                for (int i = 0; i < e.length; i++) {
+                    StackedShellRenderer.emitSteppedSegment(batch, e.states[i], offX, offY, offZ,
+                            e.stableTipX, e.stableTipZ, e.stableYComp, i, e.length,
+                            false, false, -1, e.cachedPackedLight, false);
+                }
             }
-            VOXEL_MESHER.meshWithShadow(SCRATCH_FIELD, e.colorChunks[c], e.shadowChunks[c]);
+        }
+
+        for (int rIdx = 0; rIdx < RETIRING.size(); rIdx++) {
+            RetiringPlant r = RETIRING.get(rIdx);
+            float offX = (float) (r.wx - camPos.x);
+            float offY = (float) (r.wy - camPos.y);
+            float offZ = (float) (r.wz - camPos.z);
+            if (offX * offX + offY * offY + offZ * offZ > maxDistSq) {
+                continue;
+            }
+            for (int i = 0; i < r.states.length; i++) {
+                StackedShellRenderer.emitSteppedSegment(batch, r.states[i], offX, offY, offZ,
+                        r.tipX, r.tipZ, r.yComp, i, r.states.length,
+                        false, false, -1, r.packedLight, false);
+            }
         }
     }
 
-    public static void render(WorldPassBatch batch) {
-        // Submerged kelp/seagrass skips Iris shadow pass to keep frame-time lean.
-        if (batch.shadowPass || !VoxelSwayConfigState.isUnderwaterPlantsActive()
-                || ENTRIES.isEmpty()) {
-            return;
+    private static boolean isVisible(float cx, float cy, float cz, float boundRadius, double maxDistSq,
+                                     float lookX, float lookY, float lookZ, boolean cullBehind) {
+        double distSq = (double) cx * cx + (double) cy * cy + (double) cz * cz;
+        double maxR = Math.sqrt(maxDistSq) + boundRadius;
+        if (distSq > maxR * maxR) {
+            return false;
         }
-        double maxDistSq = 24.0 * 24.0;
-        for (Entry e : ENTRIES.values()) {
-            if (!e.meshedOnce) {
-                continue;
-            }
-            float offX = (float) (e.bottomPos.getX() + e.visualOffset.x - batch.camPos.x);
-            float offY = (float) (e.bottomPos.getY() + e.visualOffset.y - batch.camPos.y);
-            float offZ = (float) (e.bottomPos.getZ() + e.visualOffset.z - batch.camPos.z);
-            float halfSpan = e.length * 0.5f;
-            if (!batch.isVisible(offX + 0.5f, offY + halfSpan, offZ + 0.5f, halfSpan + 1.0f, maxDistSq)) {
-                continue;
-            }
-            for (int c = 0; c < e.chunkCount; c++) {
-                batch.submitRotated45(e.colorChunks[c], e.cachedPackedLight, offX, offY, offZ);
+        if (cullBehind) {
+            double nearGuard = boundRadius + 2.5;
+            if (distSq > nearGuard * nearGuard) {
+                double dot = cx * lookX + cy * lookY + cz * lookZ;
+                if (dot < -0.25 * Math.sqrt(distSq) - boundRadius) {
+                    return false;
+                }
             }
         }
+        return true;
     }
 
     private static double distSqToPlayer(Entry e, Player player) {

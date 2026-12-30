@@ -24,6 +24,12 @@
   "voxel_sway.configuration.cobwebs.tooltip": "Revoxeliza teias de aranha com leve tremor ao vento e flexão ao contato com entidades (Automático cede para Physics Mod).",
   "voxel_sway.configuration.foliageParting": "Afastamento de Folhagem",
   "voxel_sway.configuration.foliageParting.tooltip": "Afasta grama, flores e plantações próximas em voxels 1/16 conforme jogadores e criaturas passam, retornando depois (Automático cede para Physics Mod).",
+  "voxel_sway.configuration.static3dVoxelBlocks": "Blocos 3D voxel estáticos",
+  "voxel_sway.configuration.static3dVoxelBlocks.tooltip": "Renderiza correntes, elos de lampiões pendurados e plantas em cruz/planas com espessura 3D de 1/16 de voxel diretamente nos chunks do terreno.",
+  "voxel_sway.configuration.moddedCrossBlocks": "Plantas em cruz e plantações de mods",
+  "voxel_sway.configuration.moddedCrossBlocks.tooltip": "Detecta automaticamente plantas em cruz (X), plantações em grade (#) e subclasses de ChainBlock de outros mods para relevo 1/16 voxel e afastamento de folhagem.",
+  "voxel_sway.configuration.blockBlacklist": "Lista de exclusão de blocos",
+  "voxel_sway.configuration.blockBlacklist.tooltip": "IDs de blocos excluídos das camadas 3D voxel e do balanço dinâmico ('modid:block_name' ou curinga 'modid:*').",
   "voxel_sway.toggle.auto": "Automático",
   "voxel_sway.toggle.force_on": "Forçar Ligado",
   "voxel_sway.toggle.off": "Desligado"

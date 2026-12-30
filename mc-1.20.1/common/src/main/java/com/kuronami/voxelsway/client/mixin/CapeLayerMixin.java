@@ -3,13 +3,13 @@ package com.kuronami.voxelsway.client.mixin;
 import com.kuronami.revox.core.mesh.BakedVoxelMesh;
 import com.kuronami.revox.impl.client.IrisCompat;
 import com.kuronami.revox.impl.client.VoxelMeshSubmitter;
+import com.kuronami.voxelsway.client.VoxelSwayClientRuntime;
 import com.kuronami.voxelsway.client.cape.VoxCapeService;
 import com.kuronami.voxelsway.client.config.VoxelSwayConfigState;
 import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.blaze3d.vertex.VertexConsumer;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.player.AbstractClientPlayer;
-import net.minecraft.client.renderer.LightTexture;
 import net.minecraft.client.renderer.MultiBufferSource;
 import net.minecraft.client.renderer.RenderType;
 import net.minecraft.client.renderer.entity.layers.CapeLayer;
@@ -37,6 +37,9 @@ public abstract class CapeLayerMixin {
         if (!VoxelSwayConfigState.isPlayerCapesActive() || !VoxCapeService.isEligible(player)) {
             return;
         }
+        if (IrisCompat.isRenderingShadowPass()) {
+            return;
+        }
         Minecraft mc = Minecraft.getInstance();
         if (mc == null || mc.level == null || player.level() != mc.level) {
             return;
@@ -44,9 +47,12 @@ public abstract class CapeLayerMixin {
         if (poseStack.last().pose().determinant() <= 0.0f) {
             return;
         }
-        boolean shadowPass = IrisCompat.isRenderingShadowPass();
-        BakedVoxelMesh mesh = VoxCapeService.getReadyCapeMesh(player.getUUID(), shadowPass);
+        BakedVoxelMesh mesh = VoxCapeService.getReadyCapeMesh(player.getUUID(), false);
         if (mesh == null || mesh.quadCount() <= 0) {
+            return;
+        }
+        PoseStack camAligned = VoxelSwayClientRuntime.createCameraAlignedPoseStack();
+        if (camAligned == null) {
             return;
         }
 
@@ -57,16 +63,10 @@ public abstract class CapeLayerMixin {
         float offY = (float) (playerPos.y + 1.42 * scale - camPos.y);
         float offZ = (float) (playerPos.z - camPos.z);
 
-        PoseStack identity = new PoseStack();
         VertexConsumer vc = bufferSource.getBuffer(RenderType.entitySolid(VoxelMeshSubmitter.WHITE_16X16));
-        if (shadowPass) {
-            VoxelMeshSubmitter.submitShadow(mesh, identity.last(), vc, LightTexture.FULL_BRIGHT,
-                    offX, offY, offZ);
-        } else {
-            boolean isNether = player.level().dimension() == Level.NETHER;
-            VoxelMeshSubmitter.submit(mesh, identity.last(), vc, packedLight, false, isNether,
-                    offX, offY, offZ);
-        }
+        boolean isNether = player.level().dimension() == Level.NETHER;
+        VoxelMeshSubmitter.submit(mesh, camAligned.last(), vc, packedLight, false, isNether,
+                offX, offY, offZ);
         ci.cancel();
     }
 }

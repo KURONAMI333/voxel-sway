@@ -2,19 +2,33 @@ package com.kuronami.voxelsway.neoforge;
 
 import com.kuronami.revox.impl.client.CompatModDetector;
 import com.kuronami.voxelsway.VoxelSwayConstants;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import com.kuronami.voxelsway.client.VoxelSwayClientRuntime;
 import com.kuronami.voxelsway.client.banner.VoxBannerRenderer;
 import com.kuronami.voxelsway.client.fishing.VoxFishingHookRenderer;
+import com.kuronami.voxelsway.client.model.ModdedBlockGeometryDetector;
+import com.kuronami.voxelsway.client.model.ModdedBlockGeometryDetector.DetectedShape;
+import com.kuronami.voxelsway.client.model.StaticVoxelShellBuilder;
 import com.kuronami.voxelsway.client.plant.DynamicBlockTargets;
+import java.util.List;
 import java.util.Map;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.block.BlockModelShaper;
+import net.minecraft.client.renderer.block.model.BakedQuad;
 import net.minecraft.client.resources.model.BakedModel;
 import net.minecraft.client.resources.model.ModelResourceLocation;
+import net.minecraft.core.Direction;
+import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.packs.resources.ResourceManagerReloadListener;
+import net.minecraft.util.RandomSource;
 import net.minecraft.world.entity.EntityType;
+import net.minecraft.world.level.block.Block;
+import net.minecraft.world.level.block.ChainBlock;
 import net.minecraft.world.level.block.entity.BlockEntityType;
 import net.minecraft.world.level.block.state.BlockState;
+import net.neoforged.neoforge.client.model.data.ModelData;
 import net.neoforged.api.distmarker.Dist;
 import net.neoforged.bus.api.IEventBus;
 import net.neoforged.fml.ModContainer;
@@ -37,6 +51,8 @@ import net.neoforged.neoforge.common.NeoForge;
  */
 @Mod(value = VoxelSwayConstants.MOD_ID, dist = Dist.CLIENT)
 public final class VoxelSwayNeoForgeMod {
+
+    private static final Logger LOGGER = LoggerFactory.getLogger(VoxelSwayConstants.MOD_ID);
 
     public VoxelSwayNeoForgeMod(IEventBus modEventBus, ModContainer modContainer) {
         modContainer.registerConfig(ModConfig.Type.CLIENT, VoxelSwayNeoForgeConfig.SPEC);
@@ -63,17 +79,75 @@ public final class VoxelSwayNeoForgeMod {
     }
 
     private static void onModifyBakingResult(ModelEvent.ModifyBakingResult event) {
+        StaticVoxelShellBuilder.clearPlateCache();
         Map<ModelResourceLocation, BakedModel> models = event.getModels();
         for (BlockState state : DynamicBlockTargets.collectWrappedBlockStates()) {
-            wrapModel(models, state);
+            wrapModel(models, state, false);
+        }
+        detectAndWrapModdedBlocks(models);
+    }
+
+    private static void detectAndWrapModdedBlocks(Map<ModelResourceLocation, BakedModel> models) {
+        RandomSource rand = RandomSource.create(42L);
+        for (Block block : BuiltInRegistries.BLOCK) {
+            if (DynamicBlockTargets.isVanillaTargetBlock(block)) {
+                continue;
+            }
+            ResourceLocation id = BuiltInRegistries.BLOCK.getKey(block);
+            if (id == null || "minecraft".equals(id.getNamespace())) {
+                continue;
+            }
+            if (block instanceof ChainBlock) {
+                for (BlockState state : block.getStateDefinition().getPossibleStates()) {
+                    try {
+                        wrapModel(models, state, true);
+                    } catch (Exception | LinkageError ex) {
+                        LOGGER.debug("Skipping modded chain state {} during model bake: {}", state, ex.toString());
+                    }
+                }
+                continue;
+            }
+            for (BlockState state : block.getStateDefinition().getPossibleStates()) {
+                try {
+                    if (!ModdedBlockGeometryDetector.isEligibleModdedCandidate(state)) {
+                        continue;
+                    }
+                    ModelResourceLocation loc = BlockModelShaper.stateToModelLocation(state);
+                    BakedModel original = models.get(loc);
+                    if (original == null || original.isCustomRenderer()
+                            || original instanceof HangingPendulumNeoModel
+                            || original instanceof net.minecraft.client.resources.model.WeightedBakedModel) {
+                        continue;
+                    }
+                    int culled = 0;
+                    for (Direction dir : Direction.values()) {
+                        List<BakedQuad> sq = original.getQuads(state, dir, rand, ModelData.EMPTY, null);
+                        if (sq != null) {
+                            culled += sq.size();
+                        }
+                    }
+                    if (culled != 0) {
+                        continue;
+                    }
+                    List<BakedQuad> general = original.getQuads(state, null, rand, ModelData.EMPTY, null);
+                    DetectedShape shape = ModdedBlockGeometryDetector.classifyBakedQuads(0, general);
+                    if (shape != DetectedShape.NONE) {
+                        DynamicBlockTargets.registerAutoDetected(state, shape);
+                        models.put(loc, new HangingPendulumNeoModel(original, state, true));
+                    }
+                } catch (Exception | LinkageError ex) {
+                    LOGGER.debug("Skipping modded block state {} during geometry detection: {}", state, ex.toString());
+                }
+            }
         }
     }
 
-    private static void wrapModel(Map<ModelResourceLocation, BakedModel> models, BlockState state) {
+    private static void wrapModel(Map<ModelResourceLocation, BakedModel> models,
+                                  BlockState state, boolean moddedTarget) {
         ModelResourceLocation loc = BlockModelShaper.stateToModelLocation(state);
         BakedModel original = models.get(loc);
         if (original != null && !(original instanceof HangingPendulumNeoModel)) {
-            models.put(loc, new HangingPendulumNeoModel(original));
+            models.put(loc, new HangingPendulumNeoModel(original, state, moddedTarget));
         }
     }
 

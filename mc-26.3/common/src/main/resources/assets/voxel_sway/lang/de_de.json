@@ -24,6 +24,12 @@
   "voxel_sway.configuration.cobwebs.tooltip": "Voxelisiert Spinnweben neu mit feinem Windzittern und Durchhängen bei Berührung durch Kreaturen (Automatisch tritt vor Physics Mod zurück).",
   "voxel_sway.configuration.foliageParting": "Pflanzen-Teilen",
   "voxel_sway.configuration.foliageParting.tooltip": "Lässt nahes Gras, Blumen und Feldfrüchte in 1/16-Voxeln zur Seite weichen, wenn Spieler oder Kreaturen hindurchgehen (Automatisch tritt vor Physics Mod zurück).",
+  "voxel_sway.configuration.static3dVoxelBlocks": "Statische 3D-Voxel-Blöcke",
+  "voxel_sway.configuration.static3dVoxelBlocks.tooltip": "Rendert Ketten, hängende Laternenglieder sowie Kreuz- und Flachpflanzen direkt in Terrain-Chunks mit 1/16-Voxel-3D-Tiefe.",
+  "voxel_sway.configuration.moddedCrossBlocks": "Mod-Kreuz- & Feldpflanzen automatisch",
+  "voxel_sway.configuration.moddedCrossBlocks.tooltip": "Erkennt automatisch Kreuz-(X)-Pflanzen, Gitter-(#)-Feldpflanzen und ChainBlock-Unterklassen anderer Mods für 1/16-Voxel-3D-Tiefe und Blatt-Teilen.",
+  "voxel_sway.configuration.blockBlacklist": "Block-Sperrliste",
+  "voxel_sway.configuration.blockBlacklist.tooltip": "Block-IDs, die von 3D-Voxel-Schalen und dynamischem Schwingen ausgeschlossen sind ('modid:block_name' oder Platzhalter 'modid:*').",
   "voxel_sway.toggle.auto": "Automatisch",
   "voxel_sway.toggle.force_on": "Erzwungen Ein",
   "voxel_sway.toggle.off": "Aus"

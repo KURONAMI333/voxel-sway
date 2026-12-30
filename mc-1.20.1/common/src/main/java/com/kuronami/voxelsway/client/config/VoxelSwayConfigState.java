@@ -4,6 +4,11 @@ import com.kuronami.revox.api.ReVoxQuality;
 import com.kuronami.revox.impl.client.CompatModDetector;
 import com.kuronami.revox.impl.client.ReVoxEngine;
 import com.kuronami.voxelsway.client.VoxelSwayClientRuntime;
+import java.util.List;
+import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.resources.ResourceLocation;
+import net.minecraft.world.level.block.Block;
+import net.minecraft.world.level.block.state.BlockState;
 
 /**
  * Thread-safe runtime configuration state for Voxel Sway.
@@ -23,6 +28,9 @@ public final class VoxelSwayConfigState {
     private static volatile ToggleMode underwaterPlants = ToggleMode.AUTO;
     private static volatile ToggleMode cobwebs = ToggleMode.AUTO;
     private static volatile ToggleMode foliageParting = ToggleMode.AUTO;
+    private static volatile boolean static3dVoxelBlocks = true;
+    private static volatile boolean moddedCrossBlocks = true;
+    private static volatile BlockBlacklistMatcher blockBlacklist = BlockBlacklistMatcher.EMPTY;
 
     private VoxelSwayConfigState() {
     }
@@ -67,6 +75,18 @@ public final class VoxelSwayConfigState {
 
     public static ToggleMode foliagePartingMode() {
         return foliageParting;
+    }
+
+    public static boolean static3dVoxelBlocks() {
+        return static3dVoxelBlocks;
+    }
+
+    public static boolean moddedCrossBlocks() {
+        return moddedCrossBlocks;
+    }
+
+    public static List<String> blockBlacklist() {
+        return blockBlacklist.normalizedEntries();
     }
 
     public static void setBanners(ToggleMode mode) {
@@ -133,6 +153,49 @@ public final class VoxelSwayConfigState {
         }
     }
 
+    public static void setStatic3dVoxelBlocks(boolean value) {
+        boolean changed = static3dVoxelBlocks != value;
+        static3dVoxelBlocks = value;
+        if (changed) {
+            VoxelSwayClientRuntime.onStatic3dConfigChanged();
+        }
+    }
+
+    public static void setModdedCrossBlocks(boolean value) {
+        boolean changed = moddedCrossBlocks != value;
+        moddedCrossBlocks = value;
+        if (changed) {
+            VoxelSwayClientRuntime.onStatic3dConfigChanged();
+            VoxelSwayClientRuntime.onCategoryConfigChanged();
+        }
+    }
+
+    public static void setBlockBlacklist(List<? extends String> entries) {
+        BlockBlacklistMatcher compiled = BlockBlacklistMatcher.compile(entries);
+        boolean changed = !blockBlacklist.equals(compiled);
+        blockBlacklist = compiled;
+        if (changed) {
+            VoxelSwayClientRuntime.onStatic3dConfigChanged();
+            VoxelSwayClientRuntime.onCategoryConfigChanged();
+        }
+    }
+
+    public static boolean isBlockIdBlacklisted(String namespace, String path) {
+        return blockBlacklist.matches(namespace, path);
+    }
+
+    public static boolean isBlockBlacklisted(BlockState state) {
+        return state != null && isBlockBlacklisted(state.getBlock());
+    }
+
+    public static boolean isBlockBlacklisted(Block block) {
+        if (block == null || blockBlacklist.isEmpty()) {
+            return false;
+        }
+        ResourceLocation id = BuiltInRegistries.BLOCK.getKey(block);
+        return id != null && blockBlacklist.matches(id.getNamespace(), id.getPath());
+    }
+
     // ---------- resolved feature activation (AUTO degradation) ----------
 
     public static boolean isBannersActive() {
@@ -196,6 +259,14 @@ public final class VoxelSwayConfigState {
 
     public static boolean isFoliagePartingActive() {
         return isPhysicsToggleActive(foliageParting);
+    }
+
+    public static boolean isStatic3dVoxelBlocksActive() {
+        return ReVoxEngine.qualityPreset() != ReVoxQuality.OFF && static3dVoxelBlocks;
+    }
+
+    public static boolean isModdedCrossBlocksActive() {
+        return ReVoxEngine.qualityPreset() != ReVoxQuality.OFF && moddedCrossBlocks;
     }
 
     private static boolean isPhysicsToggleActive(ToggleMode mode) {

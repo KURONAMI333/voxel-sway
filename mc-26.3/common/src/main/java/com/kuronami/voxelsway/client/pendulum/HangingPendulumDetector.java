@@ -1,8 +1,11 @@
 package com.kuronami.voxelsway.client.pendulum;
 
+import com.kuronami.voxelsway.client.config.VoxelSwayConfigState;
+import com.kuronami.voxelsway.client.plant.DynamicBlockTargets;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.world.level.BlockGetter;
+import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.ChainBlock;
 import net.minecraft.world.level.block.LanternBlock;
@@ -12,7 +15,9 @@ import net.minecraft.world.level.block.state.BlockState;
  * Classifies whether a chain or lantern block at a given position belongs to a free-hanging
  * ceiling pendulum (1..8 vertical chains or 0 chains + single hanging lantern, anchored to a
  * non-air/non-liquid ceiling block and free at the bottom). Floor lanterns, horizontal chains,
- * and fixed chain columns braced at both ends always return {@code false} so vanilla stays intact.
+ * and fixed chain columns braced at both ends always return {@code false} so vanilla stays intact
+ * (MC 26.3: supports {@code IRON_CHAIN}, {@code COPPER_CHAIN}, {@code LANTERN},
+ * {@code SOUL_LANTERN}, and {@code COPPER_LANTERN}).
  */
 public final class HangingPendulumDetector {
 
@@ -21,7 +26,14 @@ public final class HangingPendulumDetector {
     /**
      * Snapshot of a validated ceiling-hung pendulum column starting at its topmost block.
      */
-    public record Assembly(int chainBlocks, boolean hasLantern, boolean soulLantern) {
+    public record Assembly(int chainBlocks, boolean hasLantern, boolean soulLantern,
+                           Block chainBlock, Block lanternBlock) {
+        public Assembly(int chainBlocks, boolean hasLantern, boolean soulLantern) {
+            this(chainBlocks, hasLantern, soulLantern,
+                    chainBlocks > 0 ? Blocks.IRON_CHAIN : null,
+                    hasLantern ? (soulLantern ? Blocks.SOUL_LANTERN : Blocks.LANTERN) : null);
+        }
+
         public int totalBlocks() {
             return chainBlocks + (hasLantern ? 1 : 0);
         }
@@ -32,14 +44,16 @@ public final class HangingPendulumDetector {
 
     public static boolean isVerticalChain(BlockState state) {
         return state != null
-                && state.is(Blocks.IRON_CHAIN)
+                && DynamicBlockTargets.isVanillaChainBlock(state.getBlock())
+                && !VoxelSwayConfigState.isBlockBlacklisted(state)
                 && state.hasProperty(ChainBlock.AXIS)
                 && state.getValue(ChainBlock.AXIS) == Direction.Axis.Y;
     }
 
     public static boolean isHangingLantern(BlockState state) {
         return state != null
-                && (state.is(Blocks.LANTERN) || state.is(Blocks.SOUL_LANTERN))
+                && DynamicBlockTargets.isVanillaLanternBlock(state.getBlock())
+                && !VoxelSwayConfigState.isBlockBlacklisted(state)
                 && state.hasProperty(LanternBlock.HANGING)
                 && state.getValue(LanternBlock.HANGING);
     }
@@ -69,11 +83,12 @@ public final class HangingPendulumDetector {
             if (isBlockingBelow(level, topPos.below())) {
                 return null;
             }
-            return new Assembly(0, true, topState.is(Blocks.SOUL_LANTERN));
+            return new Assembly(0, true, topState.is(Blocks.SOUL_LANTERN), null, topState.getBlock());
         }
         if (!isVerticalChain(topState)) {
             return null;
         }
+        Block chainBlock = topState.getBlock();
         int chains = 0;
         BlockPos cursor = topPos;
         while (isVerticalChain(level.getBlockState(cursor))) {
@@ -88,10 +103,10 @@ public final class HangingPendulumDetector {
             if (isBlockingBelow(level, cursor.below())) {
                 return null;
             }
-            return new Assembly(chains, true, bottom.is(Blocks.SOUL_LANTERN));
+            return new Assembly(chains, true, bottom.is(Blocks.SOUL_LANTERN), chainBlock, bottom.getBlock());
         }
         if (bottom.isAir()) {
-            return new Assembly(chains, false, false);
+            return new Assembly(chains, false, false, chainBlock, null);
         }
         return null;
     }

@@ -24,6 +24,12 @@
   "voxel_sway.configuration.cobwebs.tooltip": "Ревокселизует паутину с лёгким дрожанием на ветру и прогибом при касании сущностей (Авто уступает Physics Mod).",
   "voxel_sway.configuration.foliageParting": "Расступание травы и посевов",
   "voxel_sway.configuration.foliageParting.tooltip": "Временно ревокселизует ближайшую траву, цветы и посевы в вокселях 1/16, чтобы они расступались при проходе игроков и мобов (Авто уступает Physics Mod).",
+  "voxel_sway.configuration.static3dVoxelBlocks": "Статичные 3D-воксельные блоки",
+  "voxel_sway.configuration.static3dVoxelBlocks.tooltip": "Отрисовывает цепи, верхние звенья подвесных фонарей и крестообразные/плоские растения с 3D-толщиной 1/16 вокселя прямо в чанках мира.",
+  "voxel_sway.configuration.moddedCrossBlocks": "Крестообразные растения и культуры из модов",
+  "voxel_sway.configuration.moddedCrossBlocks.tooltip": "Автоматически определяет крестообразные (X) растения, культуры (#) и подклассы ChainBlock из других модов для 3D-объёма 1/16 вокселя и раздвигания травы.",
+  "voxel_sway.configuration.blockBlacklist": "Чёрный список блоков",
+  "voxel_sway.configuration.blockBlacklist.tooltip": "ID блоков, исключённых из 3D-вокселизации и динамического колыхания (поддерживается 'modid:block_name' и маска 'modid:*').",
   "voxel_sway.toggle.auto": "Авто",
   "voxel_sway.toggle.force_on": "Принудительно вкл.",
   "voxel_sway.toggle.off": "Выкл."

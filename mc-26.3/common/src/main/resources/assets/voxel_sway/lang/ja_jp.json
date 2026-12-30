@@ -24,6 +24,12 @@
   "voxel_sway.configuration.cobwebs.tooltip": "クモの巣を 1/16 ボクセル化し、かすかな風震えと接触時のたわみを表現します（自動は Physics Mod に譲ります）。",
   "voxel_sway.configuration.foliageParting": "草花・作物のかき分け",
   "voxel_sway.configuration.foliageParting.tooltip": "近づいた草や花、作物だけを 1/16 ボクセルへ切り替えてかき分け、通り過ぎると元に戻ります（自動は Physics Mod に譲ります）。",
+  "voxel_sway.configuration.static3dVoxelBlocks": "静的 3D ボクセルブロック",
+  "voxel_sway.configuration.static3dVoxelBlocks.tooltip": "鎖や吊りランタンの鎖部、草花・作物・ツタなどの平面ブロックを最初から 1/16 ボクセル立体で描画します。",
+  "voxel_sway.configuration.moddedCrossBlocks": "他 MOD 十字・作物ブロック自動対応",
+  "voxel_sway.configuration.moddedCrossBlocks.tooltip": "他 MOD の十字草花・作物（#）・鎖ブロックを自動検出し、1/16 立体化とかき分けに対応します。",
+  "voxel_sway.configuration.blockBlacklist": "ブロック除外リスト",
+  "voxel_sway.configuration.blockBlacklist.tooltip": "3D ボクセル立体化や揺れ対象から除外するブロック ID 一覧（'modid:block_name' または 'modid:*' 形式）。",
   "voxel_sway.toggle.auto": "自動",
   "voxel_sway.toggle.force_on": "強制オン",
   "voxel_sway.toggle.off": "オフ"

@@ -16,6 +16,7 @@ import com.kuronami.voxelsway.client.leash.VoxLeashSupport;
 import com.kuronami.voxelsway.client.pendulum.VoxPendulumService;
 import com.kuronami.voxelsway.client.plant.DynamicBlockRegistry;
 import com.kuronami.voxelsway.client.plant.PlantTextureCache;
+import com.kuronami.voxelsway.client.plant.StackedShellRenderer;
 import com.kuronami.voxelsway.client.plant.VoxCobwebService;
 import com.kuronami.voxelsway.client.plant.VoxFoliagePartingService;
 import com.kuronami.voxelsway.client.plant.VoxHangingPlantService;
@@ -31,6 +32,8 @@ import net.minecraft.client.renderer.RenderType;
 import net.minecraft.core.BlockPos;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.phys.Vec3;
+import org.joml.Matrix3f;
+import org.joml.Matrix4f;
 import org.joml.Quaternionf;
 import org.joml.Vector3f;
 
@@ -45,6 +48,10 @@ public final class VoxelSwayClientRuntime {
 
     private static final float[] WIND_SCRATCH = new float[3];
     private static final WorldPassBatch WORLD_BATCH = new WorldPassBatch();
+    private static final StackedShellRenderer.ShellBatch SHELL_BATCH = new StackedShellRenderer.ShellBatch();
+    private static final Matrix4f LAST_CAMERA_POSE = new Matrix4f();
+    private static final Matrix3f LAST_CAMERA_NORMAL = new Matrix3f();
+    private static volatile boolean hasCameraPose;
     private static double simTimeSec;
     private static long simTick;
     private static ClientLevel lastLevel;
@@ -208,6 +215,24 @@ public final class VoxelSwayClientRuntime {
     private VoxelSwayClientRuntime() {
     }
 
+    public static void captureCameraPose(PoseStack poseStack) {
+        if (!IrisCompat.isRenderingShadowPass() && poseStack != null) {
+            LAST_CAMERA_POSE.set(poseStack.last().pose());
+            LAST_CAMERA_NORMAL.set(poseStack.last().normal());
+            hasCameraPose = true;
+        }
+    }
+
+    public static PoseStack createCameraAlignedPoseStack() {
+        if (!hasCameraPose) {
+            return null;
+        }
+        PoseStack ps = new PoseStack();
+        ps.last().pose().set(LAST_CAMERA_POSE);
+        ps.last().normal().set(LAST_CAMERA_NORMAL);
+        return ps;
+    }
+
     public static int lastMainQuads() {
         return lastMainQuads;
     }
@@ -268,18 +293,58 @@ public final class VoxelSwayClientRuntime {
         Runnable task = () -> {
             if (!VoxelSwayConfigState.isHangingChainsAndLanternsActive()) {
                 VoxPendulumService.onConfigDisabled(mc);
+            } else {
+                VoxPendulumService.reconcileConfig(mc);
             }
             if (!VoxelSwayConfigState.isHangingPlantsActive()) {
                 VoxHangingPlantService.onConfigDisabled(mc);
+            } else {
+                VoxHangingPlantService.reconcileConfig(mc);
             }
             if (!VoxelSwayConfigState.isUnderwaterPlantsActive()) {
                 VoxUnderwaterPlantService.onConfigDisabled(mc);
+            } else {
+                VoxUnderwaterPlantService.reconcileConfig(mc);
             }
             if (!VoxelSwayConfigState.isCobwebsActive()) {
                 VoxCobwebService.onConfigDisabled(mc);
+            } else {
+                VoxCobwebService.reconcileConfig(mc);
             }
             if (!VoxelSwayConfigState.isFoliagePartingActive()) {
                 VoxFoliagePartingService.onConfigDisabled(mc);
+            } else {
+                VoxFoliagePartingService.reconcileConfig(mc);
+            }
+        };
+        try {
+            if (mc.isSameThread()) {
+                task.run();
+            } else {
+                mc.execute(task);
+            }
+        } catch (Throwable ignored) {
+            task.run();
+        }
+    }
+
+    /**
+     * Rebuilds terrain chunks when {@code static3dVoxelBlocks} is toggled so static chains,
+     * hanging lanterns, and cross/flat plants switch cleanly between 3D and vanilla models.
+     */
+    public static void onStatic3dConfigChanged() {
+        Minecraft mc;
+        try {
+            mc = Minecraft.getInstance();
+        } catch (Throwable ignored) {
+            return;
+        }
+        if (mc == null) {
+            return;
+        }
+        Runnable task = () -> {
+            if (mc.levelRenderer != null) {
+                mc.levelRenderer.allChanged();
             }
         };
         try {
@@ -321,29 +386,28 @@ public final class VoxelSwayClientRuntime {
         batch.begin(levelPoseStack, bufferSource, rt, level, camPos,
                 lookX, lookY, lookZ, cullBehind, shadowPass, isNether);
 
-        // Main pass never drops promoted dynamic blocks via quad budget (caps are enforced at
-        // promotion time so hidden static blocks can never turn into invisible holes).
-        batch.beginService(Integer.MAX_VALUE, 0);
-        VoxFoliagePartingService.render(batch);
-
-        batch.beginService(Integer.MAX_VALUE, 0);
-        VoxCobwebService.render(batch);
-
         batch.beginService(Integer.MAX_VALUE, 10_000);
         VoxPendulumService.render(batch);
-
-        batch.beginService(Integer.MAX_VALUE, 8_000);
-        VoxHangingPlantService.render(batch);
-
-        batch.beginService(Integer.MAX_VALUE, 0);
-        VoxUnderwaterPlantService.render(batch);
 
         batch.beginService(Integer.MAX_VALUE, 4_000);
         DynamicBlockRegistry.renderRetiring(batch);
 
         batch.flush();
-        VoxFoliagePartingService.renderRestingCutouts(levelPoseStack, bufferSource, camPos, shadowPass);
-        VoxCobwebService.renderCameraInsideCutouts(levelPoseStack, bufferSource, camPos, shadowPass);
+
+        // Single-atlas stacked voxel shell pass for all resting/dynamic plants, vines, kelp, cobwebs.
+        StackedShellRenderer.ShellBatch shellBatch = SHELL_BATCH;
+        shellBatch.begin(levelPoseStack, bufferSource, shadowPass, isNether);
+        VoxFoliagePartingService.renderShells(shellBatch, camPos, lookX, lookY, lookZ, cullBehind);
+        VoxCobwebService.renderShells(shellBatch, camPos, lookX, lookY, lookZ, cullBehind);
+        VoxHangingPlantService.renderShells(shellBatch, camPos, lookX, lookY, lookZ, cullBehind);
+        VoxUnderwaterPlantService.renderShells(shellBatch, camPos, lookX, lookY, lookZ, cullBehind);
+        shellBatch.flush();
+
+        if (shadowPass) {
+            lastShadowQuads += shellBatch.quadsSubmitted;
+        } else {
+            lastMainQuads += shellBatch.quadsSubmitted;
+        }
     }
 
     public static void onResourceReload() {
@@ -355,6 +419,7 @@ public final class VoxelSwayClientRuntime {
     }
 
     private static void clearAll() {
+        hasCameraPose = false;
         DynamicBlockRegistry.clearRetiring();
         VoxBannerRegistry.clear();
         VoxCaptainBannerService.clear();
@@ -429,6 +494,13 @@ public final class VoxelSwayClientRuntime {
             return WindFieldAccess.DIM_END;
         }
         return WindFieldAccess.DIM_OVERWORLD;
+    }
+
+    public static boolean isIndoorWindless(ClientLevel level, BlockPos pos) {
+        return level != null
+                && pos != null
+                && level.dimension() == Level.OVERWORLD
+                && skyLight01(level, pos) <= (1.0f / 15.0f);
     }
 
     private static float skyLight01(ClientLevel level, BlockPos pos) {

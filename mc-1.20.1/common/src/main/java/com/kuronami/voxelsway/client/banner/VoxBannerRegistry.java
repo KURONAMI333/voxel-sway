@@ -54,9 +54,11 @@ public final class VoxBannerRegistry {
         int wallNormalX;
         int wallNormalZ;
         boolean simulatedOnce;
+        int calmSettleTicks;
         int[] pattern = new int[0];
         int patternW;
         int patternH;
+        int[] lastPatternRef;
 
         Entry(BlockPos pos) {
             this.pos = pos;
@@ -110,25 +112,57 @@ public final class VoxBannerRegistry {
             if (isWall) {
                 deflectWallWind(in, wallNormalX, wallNormalZ);
             }
+            boolean hasPlayerPush = false;
             if (ReVoxEngine.playerPush()) {
                 Player nearest = level.getNearestPlayer(pos.getX() + 0.5, pos.getY() + 1.0, pos.getZ() + 0.5,
                         4.0, false);
                 if (nearest != null) {
-                    in.setPlayer(nearest.getX() - pos.getX(),
-                            nearest.getY() + 0.9 - pos.getY(),
-                            nearest.getZ() - pos.getZ(),
-                            true);
+                    double dx = nearest.getX() - (pos.getX() + 0.5);
+                    double dy = (nearest.getY() + 0.9) - (pos.getY() + 1.0);
+                    double dz = nearest.getZ() - (pos.getZ() + 0.5);
+                    double distSq = dx * dx + dy * dy + dz * dz;
+                    double speedSq = (nearest.getX() - nearest.xo) * (nearest.getX() - nearest.xo)
+                            + (nearest.getZ() - nearest.zo) * (nearest.getZ() - nearest.zo);
+                    if (distSq <= 2.2 * 2.2 || speedSq > 0.005 * 0.005) {
+                        hasPlayerPush = true;
+                        in.setPlayer(nearest.getX() - pos.getX(),
+                                nearest.getY() + 0.9 - pos.getY(),
+                                nearest.getZ() - pos.getZ(),
+                                true);
+                    } else {
+                        in.clearPlayer();
+                    }
                 } else {
                     in.clearPlayer();
                 }
             } else {
                 in.clearPlayer();
             }
+            boolean indoorWindless = VoxelSwayClientRuntime.isIndoorWindless(level, pos);
+            if (indoorWindless) {
+                in.windX = 0.0f;
+                in.windZ = 0.0f;
+            }
+            if (pattern != lastPatternRef) {
+                lastPatternRef = pattern;
+                calmSettleTicks = 0;
+            }
+            boolean calm = (indoorWindless || (Math.abs(in.windX) < 1.0e-3f && Math.abs(in.windZ) < 1.0e-3f))
+                    && !hasPlayerPush;
+            if (simulatedOnce && calm) {
+                if (calmSettleTicks >= 45) {
+                    return;
+                }
+                calmSettleTicks++;
+            } else {
+                calmSettleTicks = 0;
+            }
             cloth.step(in);
             QUAD_VOXELIZER.rasterize(cloth, pattern, patternW, patternH, field, isWall, rotDeg, true);
             sealPinholes(field, isWall);
             VOXEL_MESHER.meshWithShadow(field, colorMesh, shadowMesh);
             simulatedOnce = true;
+            remeshCount++;
         }
 
         private static final int[] SEAL_SCRATCH = new int[128 * 4];
@@ -209,6 +243,7 @@ public final class VoxBannerRegistry {
     private static final ConcurrentLinkedQueue<BlockPos> PENDING = new ConcurrentLinkedQueue<>();
     private static final QuadVoxelizer QUAD_VOXELIZER = new QuadVoxelizer();
     private static final VoxelMesher VOXEL_MESHER = new VoxelMesher();
+    public static volatile long remeshCount;
 
     private VoxBannerRegistry() {
     }

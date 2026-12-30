@@ -24,6 +24,12 @@
   "voxel_sway.configuration.cobwebs.tooltip": "Re-voxelize cobwebs with subtle wind tremor and entity-contact sag (AUTO yields to Physics Mod).",
   "voxel_sway.configuration.foliageParting": "Foliage Parting",
   "voxel_sway.configuration.foliageParting.tooltip": "Part nearby grass, flowers, and crops in 1/16 voxels as players and mobs pass through, then spring back (AUTO yields to Physics Mod).",
+  "voxel_sway.configuration.static3dVoxelBlocks": "Static 3D Voxel Blocks",
+  "voxel_sway.configuration.static3dVoxelBlocks.tooltip": "Render chains, hanging lantern links, and cross/flat plants with 1/16 voxel 3D depth directly in terrain chunks.",
+  "voxel_sway.configuration.moddedCrossBlocks": "Modded Cross & Crop Blocks",
+  "voxel_sway.configuration.moddedCrossBlocks.tooltip": "Automatically detect modded cross (X) plants, crop (#) blocks, and ChainBlock subclasses for 1/16 voxel 3D depth and foliage parting.",
+  "voxel_sway.configuration.blockBlacklist": "Block Blacklist",
+  "voxel_sway.configuration.blockBlacklist.tooltip": "Block IDs excluded from 3D voxel shells and dynamic sway (supports exact 'modid:block_name' and wildcard 'modid:*').",
   "voxel_sway.toggle.auto": "Auto",
   "voxel_sway.toggle.force_on": "Force On",
   "voxel_sway.toggle.off": "Off"

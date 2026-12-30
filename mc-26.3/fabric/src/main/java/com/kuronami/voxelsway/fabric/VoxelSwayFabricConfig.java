@@ -2,6 +2,7 @@ package com.kuronami.voxelsway.fabric;
 
 import com.kuronami.voxelsway.client.config.ToggleMode;
 import com.kuronami.voxelsway.client.config.VoxelSwayConfigState;
+import java.util.List;
 import net.neoforged.neoforge.common.ModConfigSpec;
 
 /**
@@ -20,6 +21,9 @@ public final class VoxelSwayFabricConfig {
     public static final ModConfigSpec.EnumValue<ToggleMode> UNDERWATER_PLANTS;
     public static final ModConfigSpec.EnumValue<ToggleMode> COBWEBS;
     public static final ModConfigSpec.EnumValue<ToggleMode> FOLIAGE_PARTING;
+    public static final ModConfigSpec.BooleanValue STATIC_3D_VOXEL_BLOCKS;
+    public static final ModConfigSpec.BooleanValue MODDED_CROSS_BLOCKS;
+    public static final ModConfigSpec.ConfigValue<List<? extends String>> BLOCK_BLACKLIST;
 
     static {
         ModConfigSpec.Builder builder = new ModConfigSpec.Builder();
@@ -54,7 +58,6 @@ public final class VoxelSwayFabricConfig {
                 .translation("voxel_sway.configuration.playerCapes")
                 .defineEnum("playerCapes", ToggleMode.AUTO);
 
-
         HANGING_PLANTS = builder
                 .comment("Re-voxelize hanging plants such as vines, cave vines, weeping/twisting vines, and hanging roots (AUTO yields to Physics Mod).")
                 .translation("voxel_sway.configuration.hangingPlants")
@@ -74,6 +77,21 @@ public final class VoxelSwayFabricConfig {
                 .comment("Part nearby grass, flowers, and crops around moving entities (AUTO yields to Physics Mod).")
                 .translation("voxel_sway.configuration.foliageParting")
                 .defineEnum("foliageParting", ToggleMode.AUTO);
+
+        STATIC_3D_VOXEL_BLOCKS = builder
+                .comment("Render chains, hanging lantern links, and cross/flat plants with 1/16 voxel depth in static terrain chunks.")
+                .translation("voxel_sway.configuration.static3dVoxelBlocks")
+                .define("static3dVoxelBlocks", true);
+
+        MODDED_CROSS_BLOCKS = builder
+                .comment("Automatically detect modded cross (X) and crop (#) blocks and modded ChainBlock subclasses for 1/16 voxel 3D depth and foliage parting.")
+                .translation("voxel_sway.configuration.moddedCrossBlocks")
+                .define("moddedCrossBlocks", true);
+
+        BLOCK_BLACKLIST = builder
+                .comment("Block IDs excluded from 3D voxel shells and dynamic sway (supports exact 'modid:block_name' and wildcard 'modid:*').")
+                .translation("voxel_sway.configuration.blockBlacklist")
+                .defineListAllowEmpty("blockBlacklist", List.of(), () -> "modid:block_name", obj -> obj instanceof String);
 
         SPEC = builder.build();
     }
@@ -95,5 +113,8 @@ public final class VoxelSwayFabricConfig {
         VoxelSwayConfigState.setUnderwaterPlants(UNDERWATER_PLANTS.get());
         VoxelSwayConfigState.setCobwebs(COBWEBS.get());
         VoxelSwayConfigState.setFoliageParting(FOLIAGE_PARTING.get());
+        VoxelSwayConfigState.setStatic3dVoxelBlocks(STATIC_3D_VOXEL_BLOCKS.get());
+        VoxelSwayConfigState.setModdedCrossBlocks(MODDED_CROSS_BLOCKS.get());
+        VoxelSwayConfigState.setBlockBlacklist(BLOCK_BLACKLIST.get());
     }
 }
