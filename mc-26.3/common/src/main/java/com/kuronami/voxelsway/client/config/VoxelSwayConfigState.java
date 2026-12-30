@@ -2,6 +2,7 @@ package com.kuronami.voxelsway.client.config;
 
 import com.kuronami.revox.api.ReVoxQuality;
 import com.kuronami.revox.impl.client.CompatModDetector;
+import com.kuronami.revox.impl.client.IrisCompat;
 import com.kuronami.revox.impl.client.ReVoxEngine;
 import com.kuronami.voxelsway.client.VoxelSwayClientRuntime;
 import java.util.List;
@@ -250,7 +251,7 @@ public final class VoxelSwayConfigState {
     }
 
     public static boolean isUnderwaterPlantsActive() {
-        return isPhysicsToggleActive(underwaterPlants);
+        return isShaderAwarePhysicsToggleActive(underwaterPlants);
     }
 
     public static boolean isCobwebsActive() {
@@ -258,7 +259,7 @@ public final class VoxelSwayConfigState {
     }
 
     public static boolean isFoliagePartingActive() {
-        return isPhysicsToggleActive(foliageParting);
+        return isShaderAwarePhysicsToggleActive(foliageParting);
     }
 
     public static boolean isStatic3dVoxelBlocksActive() {
@@ -277,6 +278,22 @@ public final class VoxelSwayConfigState {
             case FORCE_ON -> true;
             case OFF -> false;
             case AUTO -> !CompatModDetector.hasPhysicsMod();
+        };
+    }
+
+    /**
+     * In {@link ToggleMode#AUTO}, yields dynamic foliage parting and underwater plant sway to
+     * active Iris/Oculus shaderpacks so plants stay in {@code gbuffers_terrain} with their static
+     * 3-layer 1/16 voxel shells, shader waving, lighting, and terrain shadows intact.
+     */
+    private static boolean isShaderAwarePhysicsToggleActive(ToggleMode mode) {
+        if (ReVoxEngine.qualityPreset() == ReVoxQuality.OFF) {
+            return false;
+        }
+        return switch (mode) {
+            case FORCE_ON -> true;
+            case OFF -> false;
+            case AUTO -> !CompatModDetector.hasPhysicsMod() && !IrisCompat.isShaderPackInUse();
         };
     }
 }

@@ -64,7 +64,7 @@ public final class VoxelSwayFabricConfig {
                 .defineEnum("hangingPlants", ToggleMode.AUTO);
 
         UNDERWATER_PLANTS = builder
-                .comment("Re-voxelize underwater plants such as kelp and seagrass with current sway (AUTO yields to Physics Mod).")
+                .comment("Sway kelp, seagrass, and live cross corals with underwater currents (AUTO yields to Physics Mod and active shaderpacks; use FORCE_ON to override).")
                 .translation("voxel_sway.configuration.underwaterPlants")
                 .defineEnum("underwaterPlants", ToggleMode.AUTO);
 
@@ -74,7 +74,7 @@ public final class VoxelSwayFabricConfig {
                 .defineEnum("cobwebs", ToggleMode.AUTO);
 
         FOLIAGE_PARTING = builder
-                .comment("Part nearby grass, flowers, and crops around moving entities (AUTO yields to Physics Mod).")
+                .comment("Part nearby grass, flowers, crops, and sugar cane around moving entities (AUTO yields to Physics Mod and active shaderpacks; use FORCE_ON to override).")
                 .translation("voxel_sway.configuration.foliageParting")
                 .defineEnum("foliageParting", ToggleMode.AUTO);
 

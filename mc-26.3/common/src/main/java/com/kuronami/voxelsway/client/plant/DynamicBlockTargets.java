@@ -148,6 +148,28 @@ public final class DynamicBlockTargets {
             Blocks.SUGAR_CANE
     );
 
+    private static final Set<Block> STIFF_PLANTS = Set.of(
+            Blocks.OAK_SAPLING,
+            Blocks.SPRUCE_SAPLING,
+            Blocks.BIRCH_SAPLING,
+            Blocks.JUNGLE_SAPLING,
+            Blocks.ACACIA_SAPLING,
+            Blocks.DARK_OAK_SAPLING,
+            Blocks.CHERRY_SAPLING,
+            Blocks.PALE_OAK_SAPLING,
+            Blocks.BAMBOO_SAPLING,
+            Blocks.DEAD_BUSH,
+            Blocks.SWEET_BERRY_BUSH,
+            Blocks.BROWN_MUSHROOM,
+            Blocks.RED_MUSHROOM,
+            Blocks.CRIMSON_FUNGUS,
+            Blocks.WARPED_FUNGUS,
+            Blocks.CRIMSON_ROOTS,
+            Blocks.WARPED_ROOTS,
+            Blocks.NETHER_SPROUTS,
+            Blocks.NETHER_WART
+    );
+
     private static final Map<BlockState, DetectedShape> AUTO_DETECTED_MODDED = new ConcurrentHashMap<>();
 
     private DynamicBlockTargets() {
@@ -329,5 +351,9 @@ public final class DynamicBlockTargets {
         }
         return CROPS.contains(state.getBlock())
                 || AUTO_DETECTED_MODDED.get(state) == DetectedShape.CROP;
+    }
+
+    public static boolean isStiffPlant(BlockState state) {
+        return state != null && STIFF_PLANTS.contains(state.getBlock());
     }
 }

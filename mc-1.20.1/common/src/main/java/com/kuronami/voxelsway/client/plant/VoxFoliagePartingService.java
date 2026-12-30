@@ -42,16 +42,20 @@ import net.minecraft.world.phys.Vec3;
 public final class VoxFoliagePartingService {
 
     private static final int MAX_SUGAR_CANE_BLOCKS = 4;
-    private static final double PROMOTE_RADIUS = 4.4;
-    private static final double DEMOTE_RADIUS = 6.4;
+    private static final double PROMOTE_RADIUS = 5.5;
+    private static final double DEMOTE_RADIUS = 7.0;
     private static final double PROMOTE_RADIUS_SQ = PROMOTE_RADIUS * PROMOTE_RADIUS;
     private static final double DEMOTE_RADIUS_SQ = DEMOTE_RADIUS * DEMOTE_RADIUS;
+    private static final double WIND_FULL_RADIUS = 3.2;
+    private static final double WIND_ZERO_RADIUS = 5.2;
+    private static final double WIND_ZERO_RADIUS_SQ = WIND_ZERO_RADIUS * WIND_ZERO_RADIUS;
+    private static final float STIFF_WIND_SCALE = 0.35f;
     private static final double SCAN_STRIDE = 1.8;
     private static final double SCAN_STRIDE_SQ = SCAN_STRIDE * SCAN_STRIDE;
     private static final int Y_PROMOTE_SPAN = 3;
     private static final int Y_DEMOTE_SPAN = 5;
-    private static final double PARTING_RADIUS = 1.75;
-    private static final double WAKE_RADIUS = 1.85;
+    private static final double PARTING_RADIUS = 1.45;
+    private static final double WAKE_RADIUS = 1.55;
     private static final double PARTING_RADIUS_SQ = PARTING_RADIUS * PARTING_RADIUS;
     private static final double WAKE_RADIUS_SQ = WAKE_RADIUS * WAKE_RADIUS;
     private static final double MAX_TILT = 0.68;
@@ -108,6 +112,7 @@ public final class VoxFoliagePartingService {
         final BlockState[] states;
         final int height;
         final boolean isSugarCane;
+        final float windScale;
         final int tintRgb;
         final Vec3 visualOffset;
         final long createdTick;
@@ -121,12 +126,13 @@ public final class VoxFoliagePartingService {
         double stableTiltZ;
         boolean resting = true;
 
-        Entry(BlockPos basePos, BlockState[] states, boolean isSugarCane,
+        Entry(BlockPos basePos, BlockState[] states, boolean isSugarCane, float windScale,
               int tintRgb, Vec3 visualOffset, long createdTick) {
             this.basePos = basePos;
             this.states = states;
             this.height = states.length;
             this.isSugarCane = isSugarCane;
+            this.windScale = windScale;
             this.tintRgb = tintRgb;
             this.visualOffset = visualOffset;
             this.createdTick = createdTick;
@@ -372,14 +378,40 @@ public final class VoxFoliagePartingService {
             double targetX = 0.0;
             double targetZ = 0.0;
 
-            if (e.isSugarCane) {
-                float[] wind = VoxelSwayClientRuntime.sampleWind(level, plantX, plantY, plantZ, timeSec);
-                if (Math.abs(wind[0]) > 1e-3f || Math.abs(wind[2]) > 1e-3f) {
-                    double phase = (e.instanceHash & 0xFF) * 0.17;
-                    double gust = 0.65 + 0.35 * Math.sin(timeSec * 1.9 + phase);
-                    double caneWind = 0.045 * e.height * gust;
-                    targetX += wind[0] * caneWind;
-                    targetZ += wind[2] * caneWind;
+            // Smooth radial-faded traveling-wave ambient wind (non-shader mode; zero indoors & outside 5.2B).
+            if (!VoxelSwayClientRuntime.isIndoorWindless(level, e.basePos)) {
+                double hdx = plantX - px;
+                double hdz = plantZ - pz;
+                double hDistSq = hdx * hdx + hdz * hdz;
+                if (hDistSq < WIND_ZERO_RADIUS_SQ) {
+                    double hDist = Math.sqrt(hDistSq);
+                    double radialFade;
+                    if (hDist <= WIND_FULL_RADIUS) {
+                        radialFade = 1.0;
+                    } else {
+                        double u = (hDist - WIND_FULL_RADIUS) / (WIND_ZERO_RADIUS - WIND_FULL_RADIUS);
+                        radialFade = 1.0 - (u * u * (3.0 - 2.0 * u));
+                    }
+                    if (radialFade > 1.0e-3) {
+                        float[] wind = VoxelSwayClientRuntime.sampleWind(level, plantX, plantY, plantZ, timeSec);
+                        double wMag = Math.hypot(wind[0], wind[2]);
+                        if (wMag > 1.0e-3) {
+                            double wDirX = wind[0] / wMag;
+                            double wDirZ = wind[2] / wMag;
+                            double weatherScale = 1.0
+                                    + 0.45 * level.getRainLevel(1.0f)
+                                    + 0.35 * level.getThunderLevel(1.0f);
+                            double wave1 = Math.sin(timeSec * 2.1 + plantX * 0.45 + plantZ * 0.35);
+                            double wave2 = Math.sin(timeSec * 1.15 - plantX * 0.22 + plantZ * 0.52);
+                            double wave = 0.35 + 0.65 * (0.70 * wave1 + 0.30 * wave2);
+                            double baseAmp = e.isSugarCane
+                                    ? (0.075 * e.height)
+                                    : (0.135 * e.windScale);
+                            double sway = baseAmp * weatherScale * radialFade * wave;
+                            targetX += wDirX * sway;
+                            targetZ += wDirZ * sway;
+                        }
+                    }
                 }
             }
 
@@ -724,7 +756,8 @@ public final class VoxFoliagePartingService {
         }
         int tintRgb = mc.getBlockColors().getColor(lowerState, level, basePos, 0);
         Vec3 offset = lowerState.getOffset(level, basePos);
-        Entry e = new Entry(basePos, states, false, tintRgb, offset, simTick);
+        float windScale = DynamicBlockTargets.isStiffPlant(lowerState) ? STIFF_WIND_SCALE : 1.0f;
+        Entry e = new Entry(basePos, states, false, windScale, tintRgb, offset, simTick);
         e.cachedPackedLight = level.hasChunkAt(basePos)
                 ? LevelRenderer.getLightColor(level, basePos)
                 : LightTexture.FULL_BRIGHT;
@@ -735,7 +768,7 @@ public final class VoxFoliagePartingService {
         BlockPos basePos = col.basePos();
         BlockState baseState = col.states()[0];
         int tintRgb = mc.getBlockColors().getColor(baseState, level, basePos, 0);
-        Entry e = new Entry(basePos, col.states(), true, tintRgb, Vec3.ZERO, simTick);
+        Entry e = new Entry(basePos, col.states(), true, 1.0f, tintRgb, Vec3.ZERO, simTick);
         e.cachedPackedLight = level.hasChunkAt(basePos)
                 ? LevelRenderer.getLightColor(level, basePos)
                 : LightTexture.FULL_BRIGHT;
