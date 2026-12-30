@@ -30,9 +30,6 @@ public final class StackedShellRenderer {
     private static final int COBWEB_U_BANDS = 4;
     private static final int COBWEB_V_BANDS = 8;
 
-    private static final int[] BAND_QX = new int[BANDS];
-    private static final int[] BAND_QZ = new int[BANDS];
-
     /**
      * Triangle-mode entity-cutout {@link RenderType} bound to {@link InventoryMenu#BLOCK_ATLAS}.
      * Emitting 2 triangles per quad preserves our explicit upward {@code (0,+1,0)} vertex normal
@@ -68,6 +65,8 @@ public final class StackedShellRenderer {
         public boolean isNether;
         public boolean static3dActive;
         public int quadsSubmitted;
+        public final int[] bandQx = new int[BANDS];
+        public final int[] bandQz = new int[BANDS];
 
         public void begin(PoseStack poseStack, MultiBufferSource bufferSource,
                           boolean shadowPass, boolean isNether) {
@@ -150,8 +149,8 @@ public final class StackedShellRenderer {
         for (int b = 0; b < BANDS; b++) {
             double h = (b + 0.5) / BANDS;
             double bend = h * h;
-            BAND_QX[b] = (int) Math.round(tiltX * bend * 16.0);
-            BAND_QZ[b] = (int) Math.round(tiltZ * bend * 16.0);
+            batch.bandQx[b] = (int) Math.round(tiltX * bend * 16.0);
+            batch.bandQz[b] = (int) Math.round(tiltZ * bend * 16.0);
         }
 
         emitMergedVerticalBands(batch, plates, offX, offY, offZ, yScale, 0.0f,
@@ -197,8 +196,8 @@ public final class StackedShellRenderer {
             double hFromAnchor = ceilingHung ? (1.0 - yLocal) : yLocal;
             double s = Math.max(0.0, Math.min(1.0, (segIndex + hFromAnchor) / (double) len));
             double bend = 0.35 * s + 0.65 * s * s;
-            BAND_QX[b] = (int) Math.round(tipOffsetX * bend * 16.0);
-            BAND_QZ[b] = (int) Math.round(tipOffsetZ * bend * 16.0);
+            batch.bandQx[b] = (int) Math.round(tipOffsetX * bend * 16.0);
+            batch.bandQz[b] = (int) Math.round(tipOffsetZ * bend * 16.0);
         }
 
         emitMergedVerticalBands(batch, plates, anchorOffX, segBaseY, anchorOffZ, yCompression, 0.0f,
@@ -270,18 +269,18 @@ public final class StackedShellRenderer {
                 // Non-vertical plate (e.g. horizontal vine UP face or tilted sunflower head):
                 // shift rigidly by the top/mid band displacement so it never shears apart.
                 int refBand = pl.minY() > 0.5f ? (BANDS - 1) : (BANDS / 2);
-                float dx = BAND_QX[refBand] * VOXEL;
-                float dz = BAND_QZ[refBand] * VOXEL;
+                float dx = batch.bandQx[refBand] * VOXEL;
+                float dz = batch.bandQz[refBand] * VOXEL;
                 emitPlateBand(batch, pl, 0.0f, 1.0f, offX, offY, offZ, dx, dz, yScale,
                         yAnchorOffset, tintRgb, packedLight, outerOnly, useShell);
                 continue;
             }
             int runStart = 0;
             while (runStart < BANDS) {
-                int qx = BAND_QX[runStart];
-                int qz = BAND_QZ[runStart];
+                int qx = batch.bandQx[runStart];
+                int qz = batch.bandQz[runStart];
                 int runEnd = runStart + 1;
-                while (runEnd < BANDS && BAND_QX[runEnd] == qx && BAND_QZ[runEnd] == qz) {
+                while (runEnd < BANDS && batch.bandQx[runEnd] == qx && batch.bandQz[runEnd] == qz) {
                     runEnd++;
                 }
                 float s0 = runStart / (float) BANDS;

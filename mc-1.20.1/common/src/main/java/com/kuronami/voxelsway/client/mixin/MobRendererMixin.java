@@ -1,7 +1,9 @@
 package com.kuronami.voxelsway.client.mixin;
 
-import com.kuronami.revox.core.mesh.BakedVoxelMesh;
-import com.kuronami.revox.impl.client.IrisCompat;
+import com.kuronami.cubic.api.voxel.VoxelFrame;
+import com.kuronami.cubic.client.v1.CubicRenderer;
+import com.kuronami.cubic.client.v1.RenderOptions;
+import com.kuronami.cubic.client.v1.ShaderCompat;
 import com.kuronami.voxelsway.client.VoxelSwayClientRuntime;
 import com.kuronami.voxelsway.client.config.VoxelSwayConfigState;
 import com.kuronami.voxelsway.client.leash.VoxLeashSupport;
@@ -45,9 +47,8 @@ public abstract class MobRendererMixin<T extends Mob, M extends EntityModel<T>> 
         if (mc == null || mc.level == null || entity.level() != mc.level) {
             return;
         }
-        boolean shadowPass = IrisCompat.isRenderingShadowPass();
-        BakedVoxelMesh mesh = VoxLeashSupport.getReadyMesh(holder, entity, shadowPass);
-        if (mesh == null || mesh.quadCount() <= 0) {
+        VoxelFrame frame = VoxLeashSupport.getReadyFrame(holder, entity);
+        if (frame == null || frame.isEmpty()) {
             return;
         }
 
@@ -55,23 +56,24 @@ public abstract class MobRendererMixin<T extends Mob, M extends EntityModel<T>> 
         Vec3 offset = entity.getLeashOffset(partialTick);
         double d1 = Math.cos(d0) * offset.z + Math.sin(d0) * offset.x;
         double d2 = Math.sin(d0) * offset.z - Math.cos(d0) * offset.x;
-        double anchorX = Mth.lerp(partialTick, entity.xo, entity.getX()) + d1;
-        double anchorY = Mth.lerp(partialTick, entity.yo, entity.getY()) + offset.y;
-        double anchorZ = Mth.lerp(partialTick, entity.zo, entity.getZ()) + d2;
 
-        BlockPos lightPos = BlockPos.containing(entity.getEyePosition(partialTick));
-        int packedLight = entity.level().hasChunkAt(lightPos)
-                ? LevelRenderer.getLightColor(entity.level(), lightPos)
-                : LightTexture.FULL_BRIGHT;
+        boolean shadowPass = ShaderCompat.isShadowPass();
+        RenderOptions opts = VoxelSwayClientRuntime.renderOptions(entity.level().dimension() == Level.NETHER);
 
-        PoseStack identity = new PoseStack();
-        if (shadowPass) {
-            VoxelSwayClientRuntime.submitAnchoredShadow(mesh, identity.last(), bufferSource, packedLight,
-                    anchorX, anchorY, anchorZ);
-        } else {
-            boolean isNether = entity.level().dimension() == Level.NETHER;
-            VoxelSwayClientRuntime.submitAnchoredMesh(mesh, identity.last(), bufferSource, packedLight, isNether,
-                    anchorX, anchorY, anchorZ);
+        poseStack.pushPose();
+        try {
+            poseStack.translate(d1, offset.y, d2);
+            if (shadowPass) {
+                CubicRenderer.drawShadowWithPose(frame, poseStack, bufferSource, opts);
+            } else {
+                BlockPos lightPos = BlockPos.containing(entity.getEyePosition(partialTick));
+                int packedLight = entity.level().hasChunkAt(lightPos)
+                        ? LevelRenderer.getLightColor(entity.level(), lightPos)
+                        : LightTexture.FULL_BRIGHT;
+                CubicRenderer.drawWithPose(frame, poseStack, packedLight, bufferSource, opts);
+            }
+        } finally {
+            poseStack.popPose();
         }
         ci.cancel();
     }

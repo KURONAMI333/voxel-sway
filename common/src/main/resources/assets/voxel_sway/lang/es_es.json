@@ -32,5 +32,19 @@
   "voxel_sway.configuration.blockBlacklist.tooltip": "IDs de bloques excluidos de las capas 3D vóxel y el balanceo dinámico ('modid:block_name' o comodín 'modid:*').",
   "voxel_sway.toggle.auto": "Automático",
   "voxel_sway.toggle.force_on": "Forzar activado",
-  "voxel_sway.toggle.off": "Desactivado"
+  "voxel_sway.toggle.off": "Desactivado",
+  "voxel_sway.configuration.qualityPreset": "Preajuste de calidad",
+  "voxel_sway.configuration.qualityPreset.tooltip": "Controla los presupuestos activos de simulación y las distancias LOD de Voxel Sway (Desactivado / Bajo / Estándar / Alto).",
+  "voxel_sway.configuration.simHz": "Frecuencia de simulación (Hz)",
+  "voxel_sway.configuration.simHz.tooltip": "Frecuencia de actualización por segundo para la física y voxelización (12-60, por defecto 20).",
+  "voxel_sway.configuration.windStrength": "Intensidad del viento",
+  "voxel_sway.configuration.windStrength.tooltip": "Multiplicador global de la fuerza del viento en Voxel Sway (0.0-2.5, por defecto 1.0).",
+  "voxel_sway.configuration.playerPush": "Empuje de entidades y jugadores",
+  "voxel_sway.configuration.playerPush.tooltip": "Permite que jugadores y entidades cercanos empujen y agiten telas voxelizadas y objetos colgantes.",
+  "voxel_sway.configuration.vanillaShadeMode": "Modo de sombreado Vanilla",
+  "voxel_sway.configuration.vanillaShadeMode.tooltip": "Sin shaders activos: 1 = sombreado direccional tipo bloque (igual que la lana), 0 = normales reales hacia afuera.",
+  "voxel_sway.quality.off": "Desactivado",
+  "voxel_sway.quality.low": "Bajo",
+  "voxel_sway.quality.standard": "Estándar",
+  "voxel_sway.quality.high": "Alto"
 }

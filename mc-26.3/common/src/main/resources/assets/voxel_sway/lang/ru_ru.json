@@ -32,5 +32,19 @@
   "voxel_sway.configuration.blockBlacklist.tooltip": "ID блоков, исключённых из 3D-вокселизации и динамического колыхания (поддерживается 'modid:block_name' и маска 'modid:*').",
   "voxel_sway.toggle.auto": "Авто",
   "voxel_sway.toggle.force_on": "Принудительно вкл.",
-  "voxel_sway.toggle.off": "Выкл."
+  "voxel_sway.toggle.off": "Выкл.",
+  "voxel_sway.configuration.qualityPreset": "Профиль качества",
+  "voxel_sway.configuration.qualityPreset.tooltip": "Задаёт лимиты симуляции и дистанции LOD для Voxel Sway (Выкл. / Низкое / Стандартное / Высокое).",
+  "voxel_sway.configuration.simHz": "Частота симуляции (Гц)",
+  "voxel_sway.configuration.simHz.tooltip": "Частота обновления физики и ревокселизации в секунду (12–60, по умолчанию 20).",
+  "voxel_sway.configuration.windStrength": "Сила ветра",
+  "voxel_sway.configuration.windStrength.tooltip": "Глобальный множитель силы ветра в Voxel Sway (0.0–2.5, по умолчанию 1.0).",
+  "voxel_sway.configuration.playerPush": "Толчки сущностей и игроков",
+  "voxel_sway.configuration.playerPush.tooltip": "Позволяет игрокам и сущностям рядом толкать и колыхать вокселизированные ткани и подвесные объекты.",
+  "voxel_sway.configuration.vanillaShadeMode": "Ванильное затенение",
+  "voxel_sway.configuration.vanillaShadeMode.tooltip": "Без шейдеров: 1 = блочное направленное затенение граней (как у шерсти), 0 = истинные внешние нормали.",
+  "voxel_sway.quality.off": "Выкл.",
+  "voxel_sway.quality.low": "Низкое",
+  "voxel_sway.quality.standard": "Стандартное",
+  "voxel_sway.quality.high": "Высокое"
 }

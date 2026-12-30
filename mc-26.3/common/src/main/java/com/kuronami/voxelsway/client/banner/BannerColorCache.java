@@ -1,6 +1,7 @@
 package com.kuronami.voxelsway.client.banner;
 
-import com.kuronami.revox.core.grid.VoxelColor;
+import com.kuronami.cubic.api.voxel.VoxelColor;
+import com.kuronami.cubic.api.voxel.VoxelTexture;
 import com.mojang.blaze3d.platform.NativeImage;
 import java.io.InputStream;
 import java.util.ArrayList;
@@ -48,11 +49,17 @@ public final class BannerColorCache {
         public final int[] salience14x27;
         public final int[] nearest14x27;
         public final int[] full20x40;
+        public final VoxelTexture salienceTexture;
+        public final VoxelTexture nearestTexture;
+        public final VoxelTexture fullTexture;
 
         Entry(int[] salience14x27, int[] nearest14x27, int[] full20x40) {
             this.salience14x27 = salience14x27;
             this.nearest14x27 = nearest14x27;
             this.full20x40 = full20x40;
+            this.salienceTexture = VoxelTexture.of(VOXEL_W, VOXEL_H, salience14x27);
+            this.nearestTexture = VoxelTexture.of(VOXEL_W, VOXEL_H, nearest14x27);
+            this.fullTexture = VoxelTexture.of(FULL_W, FULL_H, full20x40);
         }
 
         public int[] forMode(int bannerMode) {
@@ -60,6 +67,14 @@ public final class BannerColorCache {
                 case 1 -> nearest14x27;
                 case 2 -> full20x40;
                 default -> salience14x27;
+            };
+        }
+
+        public VoxelTexture textureForMode(int bannerMode) {
+            return switch (bannerMode) {
+                case 1 -> nearestTexture;
+                case 2 -> fullTexture;
+                default -> salienceTexture;
             };
         }
 

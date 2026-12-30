@@ -36,9 +36,15 @@ base {
     archivesName = "${mod_id}-${mod_version}+forge-${minecraft_version}"
 }
 
+repositories {
+    maven {
+        url = uri(rootProject.file('../../mod-210-cubic/maven'))
+    }
+}
+
 dependencies {
     compileOnly project(':common')
-    implementation files(rootProject.file('../../mod-208-revox/mc-1.20.1/forge/build/devlibs/revox-0.1.0+forge-1.20.1-0.1.0.jar'))
+    modImplementation "com.kuronami.cubic:cubic-forge-1.20.1:${cubic_version}"
     compileOnly 'org.spongepowered:mixin:0.8.5'
     annotationProcessor 'org.spongepowered:mixin:0.8.5:processor'
 }

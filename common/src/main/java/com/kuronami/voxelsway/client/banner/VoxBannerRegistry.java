@@ -1,17 +1,19 @@
 package com.kuronami.voxelsway.client.banner;
 
-import com.kuronami.revox.api.ReVoxQuality;
-import com.kuronami.revox.core.budget.BudgetManager;
-import com.kuronami.revox.core.budget.BudgetManager.LodTier;
-import com.kuronami.revox.core.grid.VoxelField;
-import com.kuronami.revox.core.mesh.BakedVoxelMesh;
-import com.kuronami.revox.core.mesh.VoxelMesher;
-import com.kuronami.revox.core.raster.QuadVoxelizer;
-import com.kuronami.revox.core.sim.ClothSolver;
-import com.kuronami.revox.core.sim.SimInput;
-import com.kuronami.revox.impl.client.ReVoxEngine;
+import com.kuronami.cubic.api.lod.DistanceBudget;
+import com.kuronami.cubic.api.lod.LodTier;
+import com.kuronami.cubic.api.motion.ClothConfig;
+import com.kuronami.cubic.api.motion.ClothSim;
+import com.kuronami.cubic.api.motion.MotionStep;
+import com.kuronami.cubic.api.voxel.GridSpec;
+import com.kuronami.cubic.api.voxel.VoxelBounds;
+import com.kuronami.cubic.api.voxel.VoxelCoordFilter;
+import com.kuronami.cubic.api.voxel.VoxelFrame;
+import com.kuronami.cubic.api.voxel.VoxelTexture;
+import com.kuronami.cubic.api.voxel.VoxelWriter;
 import com.kuronami.voxelsway.client.VoxelSwayClientRuntime;
 import com.kuronami.voxelsway.client.config.VoxelSwayConfigState;
+import com.kuronami.voxelsway.client.config.VoxelSwayQuality;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.Iterator;
@@ -35,28 +37,54 @@ import net.minecraft.world.level.block.state.properties.RotationSegment;
 
 /**
  * Registry of banner block entities: each seen standing/wall banner gets a voxelized cloth
- * simulation produced from the vanilla banner pattern textures.
+ * simulation produced from the vanilla banner pattern textures and baked into an immutable
+ * {@link VoxelFrame}.
  */
 public final class VoxBannerRegistry {
 
+    private static final double FLOOR_TOP_Y = 1.8125;
+    private static final double FLOOR_TOP_Z = 1.5 / 24.0 + 1.0 / 32.0;
+    private static final double WALL_TOP_Y = 0.8333;
+    private static final double WALL_TOP_Z = -0.375 + 1.0 / 32.0;
+    private static final double WALL_MIN_LOCAL_Z = -0.375 + 0.04;
+    private static final double POLE_RADIUS_SQ = 0.08 * 0.08;
+    private static final double POLE_RADIUS_SAFE = 0.095;
+    private static final double POLE_TOP_Y = 1.75;
+    private static final double PLAYER_RADIUS = 0.55;
+    private static final double INV_16 = 1.0 / 16.0;
+
+    private static final ClothConfig BANNER_CLOTH_CONFIG = ClothConfig.builder()
+            .cols(8)
+            .rows(14)
+            .width(20.0 / 24.0)
+            .height(40.0 / 24.0)
+            .cellSize(1.0 / 16.0)
+            .dragNormal(3.8)
+            .dragTangential(2.6)
+            .velocityDamping(0.92)
+            .gravity(9.8)
+            .hysteresisCells(0.62)
+            .pbdIterations(3)
+            .maxDispPerStep(0.25)
+            .build();
+
     public static final class Entry {
         final BlockPos pos;
-        final ClothSolver cloth = ClothSolver.forBanner();
-        final VoxelField field = new VoxelField();
-        final BakedVoxelMesh colorMesh = new BakedVoxelMesh();
-        final BakedVoxelMesh shadowMesh = new BakedVoxelMesh();
-        final SimInput in = new SimInput();
+        final ClothSim cloth = new ClothSim(BANNER_CLOTH_CONFIG);
+        final MotionStep step = new MotionStep();
         final int instanceHash;
+        volatile VoxelFrame frame = VoxelFrame.EMPTY;
         float rotDeg;
         boolean isWall;
         int wallNormalX;
         int wallNormalZ;
+        float lastInitRotDeg = Float.NaN;
+        boolean lastInitIsWall;
+        VoxelCoordFilter guardFilter;
         boolean simulatedOnce;
         int calmSettleTicks;
-        int[] pattern = new int[0];
-        int patternW;
-        int patternH;
-        int[] lastPatternRef;
+        VoxelTexture patternTex;
+        VoxelTexture lastPatternTex;
 
         Entry(BlockPos pos) {
             this.pos = pos;
@@ -80,38 +108,56 @@ public final class VoxBannerRegistry {
             DyeColor base = banner.getBaseColor();
             BannerPatternLayers patterns = banner.getPatterns();
             BannerColorCache.Entry ce = BannerColorCache.getOrBuild(base, patterns);
-            int mode = 0;
-            this.pattern = ce.forMode(mode);
-            this.patternW = ce.widthForMode(mode);
-            this.patternH = ce.heightForMode(mode);
+            this.patternTex = ce.textureForMode(0);
         }
 
         void simulate(ClientLevel level, double timeSec, double dt, LodTier tier) {
-            if (pattern == null || pattern.length == 0 || patternW <= 0 || patternH <= 0) {
+            VoxelTexture tex = this.patternTex;
+            if (tex == null) {
                 return;
             }
-            float step = (float) (tier == LodTier.HIGH_DETAIL ? dt * 2.0 : dt * 4.0);
-            if (step > 0.1f) {
-                step = 0.1f;
+            double rad = Math.toRadians(-rotDeg);
+            double cos = Math.cos(rad);
+            double sin = Math.sin(rad);
+
+            boolean geometryChanged = !cloth.isInitialized()
+                    || isWall != lastInitIsWall
+                    || Math.abs(rotDeg - lastInitRotDeg) > 1e-4f;
+            if (geometryChanged) {
+                double topY = isWall ? WALL_TOP_Y : FLOOR_TOP_Y;
+                double topZ = isWall ? WALL_TOP_Z : FLOOR_TOP_Z;
+                double centerX = topZ * sin + 0.5;
+                double centerZ = topZ * cos + 0.5;
+                // c=0 maps to local +X (left edge when viewing front from +Z), matching BannerRenderer UVs.
+                cloth.initPinnedStrip(centerX, topY, centerZ, -cos, sin);
+                guardFilter = createBannerGuard(isWall, rotDeg);
+                lastInitIsWall = isWall;
+                lastInitRotDeg = rotDeg;
+                calmSettleTicks = 0;
             }
-            SimInput in = this.in;
-            in.blockX = pos.getX();
-            in.blockY = pos.getY();
-            in.blockZ = pos.getZ();
-            in.rotDeg = rotDeg;
-            in.isWall = isWall;
-            in.timeSec = timeSec;
-            in.dt = step;
-            VoxelSwayClientRuntime.fillEnvironment(level, pos.getX() + 0.5, pos.getY() + 1.0,
-                    pos.getZ() + 0.5, timeSec, in);
-            float weatherScale = VoxelSwayClientRuntime.bannerWeatherWindScale(in.rain, in.thunder);
-            in.windX *= weatherScale;
-            in.windZ *= weatherScale;
+
+            double stepDt = tier == LodTier.FULL ? dt * 2.0 : dt * 4.0;
+            if (stepDt > 0.1) {
+                stepDt = 0.1;
+            }
+            MotionStep step = this.step;
+            VoxelSwayClientRuntime.fillWind(level, pos.getX() + 0.5, pos.getY() + 1.0,
+                    pos.getZ() + 0.5, timeSec, step);
+            float weatherScale = VoxelSwayClientRuntime.bannerWeatherWindScale(
+                    level.getRainLevel(1.0f), level.getThunderLevel(1.0f));
+            step.windX *= weatherScale;
+            step.windZ *= weatherScale;
             if (isWall) {
-                deflectWallWind(in, wallNormalX, wallNormalZ);
+                deflectWallWind(step, wallNormalX, wallNormalZ);
+                step.setPlaneConstraint(0.5, 0.0, 0.5, sin, 0.0, cos, WALL_MIN_LOCAL_Z);
+                step.clearCylinderExclusion();
+            } else {
+                step.setCylinderExclusion(0.5, 0.5, 0.0, POLE_TOP_Y, POLE_RADIUS_SAFE);
+                step.clearPlaneConstraint();
             }
+
             boolean hasPlayerPush = false;
-            if (ReVoxEngine.playerPush()) {
+            if (VoxelSwayConfigState.playerPush()) {
                 Player nearest = level.getNearestPlayer(pos.getX() + 0.5, pos.getY() + 1.0, pos.getZ() + 0.5,
                         4.0, false);
                 if (nearest != null) {
@@ -123,31 +169,33 @@ public final class VoxBannerRegistry {
                             + (nearest.getZ() - nearest.zo) * (nearest.getZ() - nearest.zo);
                     if (distSq <= 2.2 * 2.2 || speedSq > 0.005 * 0.005) {
                         hasPlayerPush = true;
-                        in.setPlayer(nearest.getX() - pos.getX(),
+                        step.setSphereCollider(nearest.getX() - pos.getX(),
                                 nearest.getY() + 0.9 - pos.getY(),
                                 nearest.getZ() - pos.getZ(),
-                                true);
+                                PLAYER_RADIUS);
                     } else {
-                        in.clearPlayer();
+                        step.clearSphereCollider();
                     }
                 } else {
-                    in.clearPlayer();
+                    step.clearSphereCollider();
                 }
             } else {
-                in.clearPlayer();
+                step.clearSphereCollider();
             }
+
             boolean indoorWindless = VoxelSwayClientRuntime.isIndoorWindless(level, pos);
             if (indoorWindless) {
-                in.windX = 0.0f;
-                in.windZ = 0.0f;
+                step.windX = 0.0f;
+                step.windZ = 0.0f;
             }
-            if (pattern != lastPatternRef) {
-                lastPatternRef = pattern;
+            boolean patternChanged = tex != lastPatternTex;
+            if (patternChanged) {
+                lastPatternTex = tex;
                 calmSettleTicks = 0;
             }
-            boolean calm = (indoorWindless || (Math.abs(in.windX) < 1.0e-3f && Math.abs(in.windZ) < 1.0e-3f))
+            boolean calm = (indoorWindless || (Math.abs(step.windX) < 1.0e-3f && Math.abs(step.windZ) < 1.0e-3f))
                     && !hasPlayerPush;
-            if (simulatedOnce && calm) {
+            if (simulatedOnce && calm && !geometryChanged && !patternChanged) {
                 if (calmSettleTicks >= 45) {
                     return;
                 }
@@ -155,59 +203,75 @@ public final class VoxBannerRegistry {
             } else {
                 calmSettleTicks = 0;
             }
-            cloth.step(in);
-            QUAD_VOXELIZER.rasterize(cloth, pattern, patternW, patternH, field, isWall, rotDeg, true);
-            sealPinholes(field, isWall);
-            VOXEL_MESHER.meshWithShadow(field, colorMesh, shadowMesh);
-            simulatedOnce = true;
-            remeshCount++;
+
+            int substeps = stepDt > 0.05 ? 2 : 1;
+            double subDt = stepDt / substeps;
+            boolean stableChanged = geometryChanged || patternChanged || !simulatedOnce;
+            for (int s = 0; s < substeps; s++) {
+                step.timeSec = timeSec - (substeps - 1 - s) * subDt;
+                step.dt = subDt;
+                if (cloth.step(step)) {
+                    stableChanged = true;
+                }
+            }
+
+            if (stableChanged || frame.isEmpty()) {
+                VoxelFrame prev = patternChanged ? null : this.frame;
+                final VoxelCoordFilter filter = this.guardFilter;
+                final boolean wallFlag = this.isWall;
+                this.frame = VoxelSwayClientRuntime.sharedBaker().bakeCustom(
+                        GridSpec.SUB_16, prev, true, writer -> {
+                            writer.drawClothGrid(cloth.stablePositions(), cloth.cols(), cloth.rows(), tex, filter);
+                            sealPinholes(writer, wallFlag);
+                        });
+                simulatedOnce = true;
+                remeshCount++;
+            }
         }
 
         private static final int[] SEAL_SCRATCH = new int[128 * 4];
 
-        private static void sealPinholes(VoxelField field, boolean isWall) {
-            if (field.isEmpty()) {
+        private static void sealPinholes(VoxelWriter writer, boolean isWall) {
+            VoxelBounds bounds = writer.currentBounds();
+            if (bounds.isEmpty()) {
                 return;
             }
-            int minX = field.activeMinX;
-            int maxX = field.activeMaxX;
-            int minY = field.activeMinY + 1;
-            int maxY = field.activeMaxY - 1;
-            int minZ = field.activeMinZ;
-            int maxZ = field.activeMaxZ;
+            int minX = bounds.minVx();
+            int maxX = bounds.maxVx();
+            int minY = bounds.minVy() + 1;
+            int maxY = bounds.maxVy() - 1;
+            int minZ = bounds.minVz();
+            int maxZ = bounds.maxVz();
             if (minY > maxY) {
                 return;
             }
             int count = 0;
-            for (int y = minY; y <= maxY; y++) {
-                int wy = field.originVy + y;
-                for (int z = minZ; z <= maxZ; z++) {
-                    int wz = field.originVz + z;
-                    for (int x = minX; x <= maxX; x++) {
-                        if (field.get(x, y, z) != 0) {
+            for (int wy = minY; wy <= maxY; wy++) {
+                for (int wz = minZ; wz <= maxZ; wz++) {
+                    for (int wx = minX; wx <= maxX; wx++) {
+                        if (writer.hasVoxel(wx, wy, wz)) {
                             continue;
                         }
-                        int up = field.get(x, y + 1, z);
-                        if (up == 0 || field.get(x, y - 1, z) == 0) {
+                        int up = writer.getVoxel(wx, wy + 1, wz);
+                        if (up == 0 || !writer.hasVoxel(wx, wy - 1, wz)) {
                             continue;
                         }
-                        if (field.get(x - 1, y, z) == 0 && field.get(x + 1, y, z) == 0
-                                && field.get(x, y, z - 1) == 0 && field.get(x, y, z + 1) == 0) {
+                        if (!writer.hasVoxel(wx - 1, wy, wz) && !writer.hasVoxel(wx + 1, wy, wz)
+                                && !writer.hasVoxel(wx, wy, wz - 1) && !writer.hasVoxel(wx, wy, wz + 1)) {
                             continue;
                         }
                         if (!isWall && wy >= 0 && wy < 28) {
-                            int wx = field.originVx + x;
-                            double ddx = (wx + 0.5) * (1.0 / 16.0) - 0.5;
-                            double ddz = (wz + 0.5) * (1.0 / 16.0) - 0.5;
-                            if (ddx * ddx + ddz * ddz < 0.08 * 0.08) {
+                            double ddx = (wx + 0.5) * INV_16 - 0.5;
+                            double ddz = (wz + 0.5) * INV_16 - 0.5;
+                            if (ddx * ddx + ddz * ddz < POLE_RADIUS_SQ) {
                                 continue;
                             }
                         }
                         if (count < 128) {
                             int base = count * 4;
-                            SEAL_SCRATCH[base] = x;
-                            SEAL_SCRATCH[base + 1] = y;
-                            SEAL_SCRATCH[base + 2] = z;
+                            SEAL_SCRATCH[base] = wx;
+                            SEAL_SCRATCH[base + 1] = wy;
+                            SEAL_SCRATCH[base + 2] = wz;
                             SEAL_SCRATCH[base + 3] = up;
                             count++;
                         }
@@ -216,31 +280,90 @@ public final class VoxBannerRegistry {
             }
             for (int i = 0; i < count; i++) {
                 int base = i * 4;
-                field.set(SEAL_SCRATCH[base], SEAL_SCRATCH[base + 1], SEAL_SCRATCH[base + 2], SEAL_SCRATCH[base + 3]);
+                writer.setVoxel(SEAL_SCRATCH[base], SEAL_SCRATCH[base + 1], SEAL_SCRATCH[base + 2],
+                        SEAL_SCRATCH[base + 3]);
             }
         }
 
-        private static void deflectWallWind(SimInput in, int normalX, int normalZ) {
-            float dot = in.windX * normalX + in.windZ * normalZ;
-            if (dot < 0.0f) {
-                in.windX -= dot * normalX;
-                in.windZ -= dot * normalZ;
-                float lift = Math.min(0.45f, Math.max(0.18f, -dot * 0.15f));
-                in.windX += normalX * lift;
-                in.windZ += normalZ * lift;
+        private static VoxelCoordFilter createBannerGuard(boolean isWall, float rotDeg) {
+            if (isWall) {
+                double a = Math.toRadians(-rotDeg);
+                double guardSin = Math.sin(a);
+                double guardCos = Math.cos(a);
+                int wallPushX = Math.abs(guardSin) >= Math.abs(guardCos)
+                        ? (guardSin >= 0.0 ? 1 : -1)
+                        : 0;
+                int wallPushZ = Math.abs(guardSin) >= Math.abs(guardCos)
+                        ? 0
+                        : (guardCos >= 0.0 ? 1 : -1);
+                return (wx, wy, wz, out) -> {
+                    int x = wx;
+                    int z = wz;
+                    double cx = (x + 0.5) * INV_16 - 0.5;
+                    double cz = (z + 0.5) * INV_16 - 0.5;
+                    double lz = cx * guardSin + cz * guardCos;
+                    if (lz < WALL_MIN_LOCAL_Z) {
+                        for (int k = 0; k < 3 && lz < WALL_MIN_LOCAL_Z; k++) {
+                            x += wallPushX;
+                            z += wallPushZ;
+                            cx = (x + 0.5) * INV_16 - 0.5;
+                            cz = (z + 0.5) * INV_16 - 0.5;
+                            lz = cx * guardSin + cz * guardCos;
+                        }
+                    }
+                    out[0] = x;
+                    out[1] = wy;
+                    out[2] = z;
+                    return true;
+                };
             }
-            float wxN = in.windX * normalX + in.windZ * normalZ;
-            float tx = in.windX - wxN * normalX;
-            float tz = in.windZ - wxN * normalZ;
-            in.windX = wxN * normalX + tx * 0.65f;
-            in.windZ = wxN * normalZ + tz * 0.65f;
+            return (wx, wy, wz, out) -> {
+                int x = wx;
+                int z = wz;
+                if (wy >= 0 && wy < 28 && x >= 6 && x <= 9 && z >= 6 && z <= 9) {
+                    double ddx = (x + 0.5) * INV_16 - 0.5;
+                    double ddz = (z + 0.5) * INV_16 - 0.5;
+                    if (ddx * ddx + ddz * ddz < POLE_RADIUS_SQ) {
+                        for (int k = 0; k < 3; k++) {
+                            if (Math.abs(ddx) >= Math.abs(ddz)) {
+                                x += (ddx >= 0.0) ? 1 : -1;
+                            } else {
+                                z += (ddz >= 0.0) ? 1 : -1;
+                            }
+                            ddx = (x + 0.5) * INV_16 - 0.5;
+                            ddz = (z + 0.5) * INV_16 - 0.5;
+                            if (ddx * ddx + ddz * ddz >= POLE_RADIUS_SQ) {
+                                break;
+                            }
+                        }
+                    }
+                }
+                out[0] = x;
+                out[1] = wy;
+                out[2] = z;
+                return true;
+            };
+        }
+
+        private static void deflectWallWind(MotionStep step, int normalX, int normalZ) {
+            float dot = step.windX * normalX + step.windZ * normalZ;
+            if (dot < 0.0f) {
+                step.windX -= dot * normalX;
+                step.windZ -= dot * normalZ;
+                float lift = Math.min(0.45f, Math.max(0.18f, -dot * 0.15f));
+                step.windX += normalX * lift;
+                step.windZ += normalZ * lift;
+            }
+            float wxN = step.windX * normalX + step.windZ * normalZ;
+            float tx = step.windX - wxN * normalX;
+            float tz = step.windZ - wxN * normalZ;
+            step.windX = wxN * normalX + tx * 0.65f;
+            step.windZ = wxN * normalZ + tz * 0.65f;
         }
     }
 
     private static final Map<BlockPos, Entry> BANNERS = new ConcurrentHashMap<>();
     private static final ConcurrentLinkedQueue<BlockPos> PENDING = new ConcurrentLinkedQueue<>();
-    private static final QuadVoxelizer QUAD_VOXELIZER = new QuadVoxelizer();
-    private static final VoxelMesher VOXEL_MESHER = new VoxelMesher();
     public static volatile long remeshCount;
 
     private VoxBannerRegistry() {
@@ -252,25 +375,18 @@ public final class VoxBannerRegistry {
         }
     }
 
-    public static BakedVoxelMesh getReadyBannerMesh(BlockPos pos) {
+    public static VoxelFrame getReadyBannerFrame(BlockPos pos) {
         if (pos == null) {
             return null;
         }
         Entry e = BANNERS.get(pos);
-        return (e != null && e.simulatedOnce) ? e.colorMesh : null;
-    }
-
-    public static BakedVoxelMesh getReadyBannerShadowMesh(BlockPos pos) {
-        if (pos == null) {
-            return null;
-        }
-        Entry e = BANNERS.get(pos);
-        return (e != null && e.simulatedOnce) ? e.shadowMesh : null;
+        return (e != null && e.simulatedOnce && !e.frame.isEmpty()) ? e.frame : null;
     }
 
     public static void tick(Minecraft mc, ClientLevel level, double timeSec, double dt, long simTick) {
-        ReVoxQuality quality = ReVoxEngine.qualityPreset();
-        int maxBanners = quality.maxBanners();
+        VoxelSwayQuality quality = VoxelSwayConfigState.qualityPreset();
+        DistanceBudget budget = quality.bannerBudget();
+        int maxBanners = budget.maxInstances();
         if (!VoxelSwayConfigState.isBannersActive() || maxBanners <= 0) {
             BANNERS.clear();
             PENDING.clear();
@@ -292,8 +408,8 @@ public final class VoxBannerRegistry {
                 continue;
             }
             double distSq = squaredDistance(mc, pos);
-            LodTier tier = BudgetManager.classifyLod(distSq, quality, true);
-            if (tier == LodTier.VANILLA_FALLBACK) {
+            LodTier tier = budget.classify(distSq, true);
+            if (tier == LodTier.CULLED) {
                 it.remove();
             }
         }
@@ -311,7 +427,7 @@ public final class VoxBannerRegistry {
                 continue;
             }
             double distSq = squaredDistance(mc, candidate);
-            if (BudgetManager.classifyLod(distSq, quality, true) == LodTier.VANILLA_FALLBACK) {
+            if (budget.classify(distSq, true) == LodTier.CULLED) {
                 continue;
             }
             if (BANNERS.size() >= maxBanners) {
@@ -339,8 +455,8 @@ public final class VoxBannerRegistry {
                 continue;
             }
             double distSq = squaredDistance(mc, pos);
-            LodTier tier = BudgetManager.classifyLod(distSq, quality, true);
-            if (e.simulatedOnce && !BudgetManager.shouldSimulateThisTick(simTick, e.instanceHash, tier)) {
+            LodTier tier = budget.classify(distSq, true);
+            if (e.simulatedOnce && !budget.shouldTick(simTick, e.instanceHash, tier)) {
                 continue;
             }
             e.syncFrom(banner, banner.getBlockState());

@@ -1,17 +1,16 @@
 package com.kuronami.voxelsway.client.mixin;
 
-import com.kuronami.revox.core.mesh.BakedVoxelMesh;
-import com.kuronami.revox.impl.client.IrisCompat;
-import com.kuronami.revox.impl.client.VoxelMeshSubmitter;
+import com.kuronami.cubic.api.voxel.VoxelFrame;
+import com.kuronami.cubic.client.v1.CubicRenderer;
+import com.kuronami.cubic.client.v1.RenderOptions;
+import com.kuronami.cubic.client.v1.ShaderCompat;
+import com.kuronami.voxelsway.client.VoxelSwayClientRuntime;
 import com.kuronami.voxelsway.client.cape.VoxCapeService;
 import com.kuronami.voxelsway.client.config.VoxelSwayConfigState;
 import com.mojang.blaze3d.vertex.PoseStack;
-import com.mojang.blaze3d.vertex.VertexConsumer;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.player.AbstractClientPlayer;
-import net.minecraft.client.renderer.LightTexture;
 import net.minecraft.client.renderer.MultiBufferSource;
-import net.minecraft.client.renderer.RenderType;
 import net.minecraft.client.renderer.entity.layers.CapeLayer;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.phys.Vec3;
@@ -44,9 +43,8 @@ public abstract class CapeLayerMixin {
         if (poseStack.last().pose().determinant() <= 0.0f) {
             return;
         }
-        boolean shadowPass = IrisCompat.isRenderingShadowPass();
-        BakedVoxelMesh mesh = VoxCapeService.getReadyCapeMesh(player.getUUID(), shadowPass);
-        if (mesh == null || mesh.quadCount() <= 0) {
+        VoxelFrame frame = VoxCapeService.getReadyCapeFrame(player.getUUID());
+        if (frame == null || frame.isEmpty()) {
             return;
         }
 
@@ -58,14 +56,13 @@ public abstract class CapeLayerMixin {
         float offZ = (float) (playerPos.z - camPos.z);
 
         PoseStack identity = new PoseStack();
-        VertexConsumer vc = bufferSource.getBuffer(RenderType.entitySolid(VoxelMeshSubmitter.WHITE_16X16));
-        if (shadowPass) {
-            VoxelMeshSubmitter.submitShadow(mesh, identity.last(), vc, LightTexture.FULL_BRIGHT,
-                    offX, offY, offZ);
+        if (ShaderCompat.isShadowPass()) {
+            CubicRenderer.drawShadowWithPose(frame, identity, bufferSource,
+                    RenderOptions.DEFAULT.withOffset(offX, offY, offZ));
         } else {
             boolean isNether = player.level().dimension() == Level.NETHER;
-            VoxelMeshSubmitter.submit(mesh, identity.last(), vc, packedLight, false, isNether,
-                    offX, offY, offZ);
+            CubicRenderer.drawWithPose(frame, identity, packedLight, bufferSource,
+                    VoxelSwayClientRuntime.renderOptions(isNether).withOffset(offX, offY, offZ));
         }
         ci.cancel();
     }

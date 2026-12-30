@@ -9,6 +9,9 @@ base {
 
 repositories {
     maven {
+        url = uri(rootProject.file('../../mod-210-cubic/maven'))
+    }
+    maven {
         name = 'Modrinth'
         url = 'https://api.modrinth.com/maven'
         content { includeGroup 'maven.modrinth' }
@@ -24,7 +27,7 @@ dependencies {
     modImplementation "net.fabricmc:fabric-loader:${fabric_loader_version}"
     modImplementation "net.fabricmc.fabric-api:fabric-api:${fabric_version}"
     modImplementation "maven.modrinth:forge-config-api-port:${fcap_version}"
-    modImplementation files(rootProject.file('../../mod-208-revox/mc-1.20.1/fabric/build/libs/revox-0.1.0+fabric-1.20.1.jar'))
+    modImplementation "com.kuronami.cubic:cubic-fabric-1.20.1:${cubic_version}"
     compileOnly 'com.electronwill.night-config:core:3.6.7'
     runtimeOnly 'com.electronwill.night-config:core:3.6.7'
     runtimeOnly 'com.electronwill.night-config:toml:3.6.7'

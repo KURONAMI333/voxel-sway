@@ -1,9 +1,8 @@
 package com.kuronami.voxelsway.client.plant;
 
-import com.kuronami.revox.api.ReVoxQuality;
-import com.kuronami.revox.impl.client.ReVoxEngine;
 import com.kuronami.voxelsway.client.VoxelSwayClientRuntime;
 import com.kuronami.voxelsway.client.config.VoxelSwayConfigState;
+import com.kuronami.voxelsway.client.config.VoxelSwayQuality;
 import com.kuronami.voxelsway.client.model.StaticVoxelShellBuilder;
 import com.kuronami.voxelsway.client.plant.StackedShellRenderer.ShellBatch;
 import java.util.ArrayList;
@@ -172,8 +171,8 @@ public final class VoxCobwebService {
             }
         }
 
-        ReVoxQuality quality = ReVoxEngine.qualityPreset();
-        if (quality == ReVoxQuality.OFF || !VoxelSwayConfigState.isCobwebsActive()) {
+        VoxelSwayQuality quality = VoxelSwayConfigState.qualityPreset();
+        if (quality == VoxelSwayQuality.OFF || !VoxelSwayConfigState.isCobwebsActive()) {
             if (!ENTRIES.isEmpty() || !DYNAMIC_BLOCKS.isEmpty()) {
                 clearWithDirtySections(mc);
             }
@@ -323,7 +322,7 @@ public final class VoxCobwebService {
                 e.stableSagX, e.stableSagY, e.stableSagZ, e.cachedPackedLight));
     }
 
-    private static int maxEntriesFor(ReVoxQuality quality) {
+    private static int maxEntriesFor(VoxelSwayQuality quality) {
         return switch (quality) {
             case LOW -> 24;
             case STANDARD -> 48;

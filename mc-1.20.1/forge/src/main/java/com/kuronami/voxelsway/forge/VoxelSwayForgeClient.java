@@ -1,7 +1,7 @@
 package com.kuronami.voxelsway.forge;
 
-import com.kuronami.revox.impl.client.CompatModDetector;
 import com.kuronami.voxelsway.client.VoxelSwayClientRuntime;
+import com.kuronami.voxelsway.client.compat.CompatModDetector;
 import com.kuronami.voxelsway.client.banner.VoxBannerRenderer;
 import com.kuronami.voxelsway.client.fishing.VoxFishingHookRenderer;
 import com.kuronami.voxelsway.client.model.ModdedBlockGeometryDetector;

@@ -1,14 +1,13 @@
 package com.kuronami.voxelsway.client.banner;
 
-import com.kuronami.revox.core.budget.BudgetManager;
-import com.kuronami.revox.core.budget.BudgetManager.LodTier;
-import com.kuronami.revox.core.grid.VoxelField;
-import com.kuronami.revox.core.mesh.BakedVoxelMesh;
-import com.kuronami.revox.core.mesh.VoxelMesher;
-import com.kuronami.revox.core.raster.QuadVoxelizer;
-import com.kuronami.revox.core.sim.ClothSolver;
-import com.kuronami.revox.core.sim.SimInput;
-import com.kuronami.revox.impl.client.ReVoxEngine;
+import com.kuronami.cubic.api.lod.DistanceBudget;
+import com.kuronami.cubic.api.lod.LodTier;
+import com.kuronami.cubic.api.motion.ClothConfig;
+import com.kuronami.cubic.api.motion.ClothSim;
+import com.kuronami.cubic.api.motion.MotionStep;
+import com.kuronami.cubic.api.voxel.GridSpec;
+import com.kuronami.cubic.api.voxel.VoxelFrame;
+import com.kuronami.cubic.api.voxel.VoxelTexture;
 import com.kuronami.voxelsway.client.VoxelSwayClientRuntime;
 import com.kuronami.voxelsway.client.config.VoxelSwayConfigState;
 import java.util.Iterator;
@@ -31,13 +30,27 @@ import net.minecraft.world.level.block.entity.BannerPatternLayers;
 public final class VoxCaptainBannerService {
 
     private static final double MATCH_DIST_SQ = 0.04;
+    private static final double BACK_OFFSET = 0.0625;
+
+    private static final ClothConfig CAPTAIN_CLOTH_CONFIG = ClothConfig.builder()
+            .cols(8)
+            .rows(14)
+            .width(20.0 / 24.0)
+            .height(40.0 / 24.0)
+            .cellSize(1.0 / 16.0)
+            .dragNormal(3.8)
+            .dragTangential(2.6)
+            .velocityDamping(0.92)
+            .gravity(9.8)
+            .hysteresisCells(0.62)
+            .pbdIterations(3)
+            .maxDispPerStep(0.25)
+            .build();
 
     private static final class Entry {
-        final ClothSolver cloth = new ClothSolver(8, 14, 20.0 / 24.0, 40.0 / 24.0);
-        final VoxelField field = new VoxelField();
-        final BakedVoxelMesh colorMesh = new BakedVoxelMesh();
-        final BakedVoxelMesh shadowMesh = new BakedVoxelMesh();
-        final SimInput in = new SimInput();
+        final ClothSim cloth = new ClothSim(CAPTAIN_CLOTH_CONFIG);
+        final MotionStep step = new MotionStep();
+        volatile VoxelFrame frame = VoxelFrame.EMPTY;
         boolean simulatedOnce;
         long lastTick;
         double prevX;
@@ -46,25 +59,22 @@ public final class VoxCaptainBannerService {
         double currX;
         double currY;
         double currZ;
-        int[] pattern = new int[0];
-        int patternW;
-        int patternH;
+        VoxelTexture patternTex;
 
         void syncPattern(BannerItem bannerItem, ItemStack stack) {
             BannerPatternLayers patterns = stack.getOrDefault(DataComponents.BANNER_PATTERNS, BannerPatternLayers.EMPTY);
             BannerColorCache.Entry ce = BannerColorCache.getOrBuild(bannerItem.getColor(), patterns);
-            this.pattern = ce.forMode(0);
-            this.patternW = ce.widthForMode(0);
-            this.patternH = ce.heightForMode(0);
+            this.patternTex = ce.textureForMode(0);
         }
 
         void simulate(LivingEntity entity, ClientLevel level, double timeSec, double dt, LodTier tier) {
-            if (pattern == null || pattern.length == 0 || patternW <= 0 || patternH <= 0) {
+            VoxelTexture tex = this.patternTex;
+            if (tex == null) {
                 return;
             }
-            float step = (float) (tier == LodTier.HIGH_DETAIL ? dt * 2.0 : dt * 4.0);
-            if (step > 0.1f) {
-                step = 0.1f;
+            double stepDt = tier == LodTier.FULL ? dt * 2.0 : dt * 4.0;
+            if (stepDt > 0.1) {
+                stepDt = 0.1;
             }
             double ex = entity.getX();
             double ey = entity.getY() + entity.getBbHeight();
@@ -81,29 +91,48 @@ public final class VoxCaptainBannerService {
             double vyBps = (ey - (entity.yo + entity.getBbHeight())) * 20.0;
             double vzBps = (ez - entity.zo) * 20.0;
 
-            in.blockX = 0;
-            in.blockY = 0;
-            in.blockZ = 0;
-            in.rotDeg = 0.0f;
-            in.isWall = false;
+            MotionStep in = this.step;
+            in.clearAllConstraints();
             in.timeSec = timeSec;
-            in.dt = step;
-            in.clearPlayer();
             VoxelSwayClientRuntime.fillEnvironment(level, ex, ey, ez, timeSec, in);
-            float weatherScale = VoxelSwayClientRuntime.bannerWeatherWindScale(in.rain, in.thunder);
+            float weatherScale = VoxelSwayClientRuntime.bannerWeatherWindScale(
+                    level.getRainLevel(1.0f), level.getThunderLevel(1.0f));
             in.windX *= weatherScale;
             in.windZ *= weatherScale;
 
-            cloth.stepCape(in, 0.0, 0.0, 0.0, entity.yHeadRot, 0.0f, vxBps, vyBps, vzBps);
-            QUAD_VOXELIZER.rasterize(cloth, pattern, patternW, patternH, field, false, 0.0f, false);
-            VOXEL_MESHER.meshWithShadow(field, colorMesh, shadowMesh);
+            double yawRad = Math.toRadians(entity.yHeadRot);
+            double sinYaw = Math.sin(yawRad);
+            double cosYaw = Math.cos(yawRad);
+            double backX = sinYaw;
+            double backZ = -cosYaw;
+            double rightX = -cosYaw;
+            double rightZ = -sinYaw;
+            double anchorX = backX * BACK_OFFSET;
+            double anchorZ = backZ * BACK_OFFSET;
+
+            if (stepDt > 0.05) {
+                double halfDt = stepDt * 0.5;
+                in.dt = halfDt;
+                in.timeSec = timeSec - halfDt;
+                cloth.stepMovingPinStrip(in, anchorX, 0.0, anchorZ, rightX, rightZ,
+                        backX, 0.0, backZ, 0.0, vxBps, vyBps, vzBps);
+                in.timeSec = timeSec;
+                cloth.stepMovingPinStrip(in, anchorX, 0.0, anchorZ, rightX, rightZ,
+                        backX, 0.0, backZ, 0.0, vxBps, vyBps, vzBps);
+            } else {
+                in.dt = stepDt;
+                cloth.stepMovingPinStrip(in, anchorX, 0.0, anchorZ, rightX, rightZ,
+                        backX, 0.0, backZ, 0.0, vxBps, vyBps, vzBps);
+            }
+
+            this.frame = VoxelSwayClientRuntime.baker().bakeCustom(
+                    GridSpec.SUB_16, this.frame, true,
+                    writer -> writer.drawClothGrid(cloth.stablePositions(), cloth.cols(), cloth.rows(), tex));
             simulatedOnce = true;
         }
     }
 
     private static final Map<Integer, Entry> CAPTAINS = new ConcurrentHashMap<>();
-    private static final QuadVoxelizer QUAD_VOXELIZER = new QuadVoxelizer();
-    private static final VoxelMesher VOXEL_MESHER = new VoxelMesher();
 
     private VoxCaptainBannerService() {
     }
@@ -117,6 +146,11 @@ public final class VoxCaptainBannerService {
             CAPTAINS.clear();
             return;
         }
+        DistanceBudget budget = VoxelSwayConfigState.qualityPreset().captainBudget();
+        if (!budget.isEnabled()) {
+            CAPTAINS.clear();
+            return;
+        }
         for (Entity entity : level.entitiesForRendering()) {
             if (!(entity instanceof LivingEntity living)) {
                 continue;
@@ -126,8 +160,8 @@ public final class VoxCaptainBannerService {
                 continue;
             }
             double distSq = mc.player != null ? living.distanceToSqr(mc.player) : 0.0;
-            LodTier tier = BudgetManager.classifyLod(distSq, ReVoxEngine.qualityPreset(), false);
-            if (tier == LodTier.VANILLA_FALLBACK) {
+            LodTier tier = budget.classify(distSq, false);
+            if (tier == LodTier.CULLED) {
                 continue;
             }
             int id = living.getId();
@@ -139,7 +173,7 @@ public final class VoxCaptainBannerService {
             e.currX = living.getX();
             e.currY = living.getY();
             e.currZ = living.getZ();
-            if (e.simulatedOnce && !BudgetManager.shouldSimulateThisTick(simTick, id, tier)) {
+            if (e.simulatedOnce && !budget.shouldTick(simTick, id, tier)) {
                 continue;
             }
             e.syncPattern(bannerItem, head);
@@ -153,19 +187,20 @@ public final class VoxCaptainBannerService {
         }
     }
 
-    public static BakedVoxelMesh getReadyMesh(int entityId, boolean shadow) {
+    public static VoxelFrame getReadyFrame(int entityId) {
         Entry e = CAPTAINS.get(entityId);
         if (e == null || !e.simulatedOnce) {
             return null;
         }
-        return shadow ? e.shadowMesh : e.colorMesh;
+        VoxelFrame f = e.frame;
+        return (f != null && !f.isEmpty()) ? f : null;
     }
 
     /**
-     * Resolves a ready head banner mesh by matching the render state's interpolated world position
+     * Resolves a ready head banner frame by matching the render state's interpolated world position
      * against simulated captain entities' tick motion segments.
      */
-    public static BakedVoxelMesh getReadyMeshAt(double x, double y, double z, boolean shadow) {
+    public static VoxelFrame getReadyFrameAt(double x, double y, double z) {
         Entry best = null;
         double bestDistSq = MATCH_DIST_SQ;
         for (Entry e : CAPTAINS.values()) {
@@ -181,7 +216,8 @@ public final class VoxCaptainBannerService {
         if (best == null) {
             return null;
         }
-        return shadow ? best.shadowMesh : best.colorMesh;
+        VoxelFrame f = best.frame;
+        return (f != null && !f.isEmpty()) ? f : null;
     }
 
     private static double pointToSegmentDistSq(double px, double py, double pz,

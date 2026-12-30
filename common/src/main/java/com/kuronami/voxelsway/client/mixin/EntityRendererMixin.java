@@ -1,7 +1,7 @@
 package com.kuronami.voxelsway.client.mixin;
 
-import com.kuronami.revox.core.mesh.BakedVoxelMesh;
-import com.kuronami.revox.impl.client.IrisCompat;
+import com.kuronami.cubic.api.voxel.VoxelFrame;
+import com.kuronami.cubic.client.v1.ShaderCompat;
 import com.kuronami.voxelsway.client.VoxelSwayClientRuntime;
 import com.kuronami.voxelsway.client.config.VoxelSwayConfigState;
 import com.kuronami.voxelsway.client.leash.VoxLeashSupport;
@@ -43,9 +43,8 @@ public abstract class EntityRendererMixin<T extends Entity> {
         if (mc == null || mc.level == null || entity.level() != mc.level) {
             return;
         }
-        boolean shadowPass = IrisCompat.isRenderingShadowPass();
-        BakedVoxelMesh mesh = VoxLeashSupport.getReadyMesh(holder, entity, shadowPass);
-        if (mesh == null || mesh.quadCount() <= 0) {
+        VoxelFrame frame = VoxLeashSupport.getReadyFrame(holder, entity);
+        if (frame == null || frame.isEmpty()) {
             return;
         }
 
@@ -63,12 +62,12 @@ public abstract class EntityRendererMixin<T extends Entity> {
                 : LightTexture.FULL_BRIGHT;
 
         PoseStack identity = new PoseStack();
-        if (shadowPass) {
-            VoxelSwayClientRuntime.submitAnchoredShadow(mesh, identity.last(), bufferSource, packedLight,
+        if (ShaderCompat.isShadowPass()) {
+            VoxelSwayClientRuntime.submitAnchoredShadow(frame, identity.last(), bufferSource,
                     anchorX, anchorY, anchorZ);
         } else {
             boolean isNether = entity.level().dimension() == Level.NETHER;
-            VoxelSwayClientRuntime.submitAnchoredMesh(mesh, identity.last(), bufferSource, packedLight, isNether,
+            VoxelSwayClientRuntime.submitAnchoredFrame(frame, identity.last(), bufferSource, packedLight, isNether,
                     anchorX, anchorY, anchorZ);
         }
         ci.cancel();

@@ -1,8 +1,9 @@
 package com.kuronami.voxelsway.client.banner;
 
-import com.kuronami.revox.core.mesh.BakedVoxelMesh;
-import com.kuronami.revox.impl.client.IrisCompat;
-import com.kuronami.revox.impl.client.VoxelMeshSubmitter;
+import com.kuronami.cubic.api.voxel.VoxelFrame;
+import com.kuronami.cubic.client.v1.CubicRenderer;
+import com.kuronami.cubic.client.v1.RenderOptions;
+import com.kuronami.cubic.client.v1.ShaderCompat;
 import com.kuronami.voxelsway.client.VoxelSwayClientRuntime;
 import com.kuronami.voxelsway.client.config.VoxelSwayConfigState;
 import com.mojang.blaze3d.vertex.PoseStack;
@@ -48,7 +49,7 @@ public final class VoxBannerRenderer implements BlockEntityRenderer<BannerBlockE
         if (!VoxelSwayConfigState.isBannersActive()
                 || be.getLevel() == null
                 || be.getLevel() != mc.level
-                || !isPureTranslation(poseStack.last().pose())) {
+                || !isRigidWorldPose(poseStack.last().pose())) {
             vanillaDelegate.render(be, partialTick, poseStack, bufferSource, packedLight, packedOverlay);
             return;
         }
@@ -60,11 +61,11 @@ public final class VoxBannerRenderer implements BlockEntityRenderer<BannerBlockE
             return;
         }
 
-        boolean shadowPass = IrisCompat.isRenderingShadowPass();
-        BakedVoxelMesh mesh = shadowPass
-                ? VoxBannerRegistry.getReadyBannerShadowMesh(be.getBlockPos())
-                : VoxelSwayClientRuntime.getReadyBannerMesh(be.getBlockPos());
-        if (mesh == null) {
+        boolean shadowPass = ShaderCompat.isShadowPass();
+        VoxelFrame frame = shadowPass
+                ? VoxelSwayClientRuntime.getReadyBannerShadowFrame(be.getBlockPos())
+                : VoxelSwayClientRuntime.getReadyBannerFrame(be.getBlockPos());
+        if (frame == null || frame.isEmpty()) {
             VoxelSwayClientRuntime.registerSeenBanner(be.getBlockPos());
             vanillaDelegate.render(be, partialTick, poseStack, bufferSource, packedLight, packedOverlay);
             return;
@@ -91,22 +92,31 @@ public final class VoxBannerRenderer implements BlockEntityRenderer<BannerBlockE
         poseStack.popPose();
         poseStack.popPose();
 
-        VertexConsumer clothVc = bufferSource.getBuffer(RenderType.entitySolid(VoxelMeshSubmitter.WHITE_16X16));
+        RenderOptions opts = VoxelSwayClientRuntime.renderOptions(be.getLevel().dimension() == Level.NETHER);
         if (shadowPass) {
-            VoxelMeshSubmitter.submitShadow(mesh, poseStack.last(), clothVc, packedLight, 0.0F, 0.0F, 0.0F);
+            CubicRenderer.drawShadowWithPose(frame, poseStack, bufferSource, opts);
         } else {
-            boolean isNether = be.getLevel().dimension() == Level.NETHER;
-            VoxelMeshSubmitter.submit(mesh, poseStack.last(), clothVc, packedLight, false, isNether, 0.0F, 0.0F, 0.0F);
+            CubicRenderer.drawWithPose(frame, poseStack, packedLight, bufferSource, opts);
         }
     }
 
-    private static boolean isPureTranslation(Matrix4f m) {
-        float err = Math.abs(m.m00() - 1.0f)
-                + Math.abs(m.m11() - 1.0f)
-                + Math.abs(m.m22() - 1.0f)
-                + Math.abs(m.m01()) + Math.abs(m.m02())
-                + Math.abs(m.m10()) + Math.abs(m.m12())
-                + Math.abs(m.m20()) + Math.abs(m.m21());
-        return err < 1e-3f;
+    /**
+     * In MC 1.20.1 world-space block entity rendering carries camera rotation in the upper 3x3;
+     * verify unit-scale orthonormality (rejects GUI item scaling/shearing while accepting camera rotation).
+     */
+    private static boolean isRigidWorldPose(Matrix4f m) {
+        if (m.determinant() <= 0.5f) {
+            return false;
+        }
+        float c0 = m.m00() * m.m00() + m.m01() * m.m01() + m.m02() * m.m02();
+        float c1 = m.m10() * m.m10() + m.m11() * m.m11() + m.m12() * m.m12();
+        float c2 = m.m20() * m.m20() + m.m21() * m.m21() + m.m22() * m.m22();
+        if (Math.abs(c0 - 1.0f) > 1e-2f || Math.abs(c1 - 1.0f) > 1e-2f || Math.abs(c2 - 1.0f) > 1e-2f) {
+            return false;
+        }
+        float d01 = m.m00() * m.m10() + m.m01() * m.m11() + m.m02() * m.m12();
+        float d12 = m.m10() * m.m20() + m.m11() * m.m21() + m.m12() * m.m22();
+        float d02 = m.m00() * m.m20() + m.m01() * m.m21() + m.m02() * m.m22();
+        return Math.abs(d01) <= 1e-2f && Math.abs(d12) <= 1e-2f && Math.abs(d02) <= 1e-2f;
     }
 }

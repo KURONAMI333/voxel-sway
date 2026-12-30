@@ -1,10 +1,10 @@
 package com.kuronami.voxelsway.client.plant;
 
-import com.kuronami.revox.api.ReVoxQuality;
-import com.kuronami.revox.core.sim.PendulumSolver;
-import com.kuronami.revox.impl.client.ReVoxEngine;
+import com.kuronami.cubic.api.motion.PendulumConfig;
+import com.kuronami.cubic.api.motion.PendulumSim;
 import com.kuronami.voxelsway.client.VoxelSwayClientRuntime;
 import com.kuronami.voxelsway.client.config.VoxelSwayConfigState;
+import com.kuronami.voxelsway.client.config.VoxelSwayQuality;
 import com.kuronami.voxelsway.client.model.StaticVoxelShellBuilder;
 import com.kuronami.voxelsway.client.plant.StackedShellRenderer.ShellBatch;
 import java.util.ArrayList;
@@ -117,7 +117,7 @@ public final class VoxHangingPlantService {
         final boolean[] wallPinned;
         final int[] tints;
         final int[] segLights;
-        final PendulumSolver solver;
+        final PendulumSim solver;
         final double anchorX;
         final double anchorY;
         final double anchorZ;
@@ -139,8 +139,16 @@ public final class VoxHangingPlantService {
             Arrays.fill(this.segLights, LightCoordsUtil.FULL_BRIGHT);
             this.createdTick = createdTick;
             this.instanceHash = this.anchorPos.hashCode();
-            this.solver = new PendulumSolver(this.length, false);
-            this.solver.setHysteresis(0.55);
+            PendulumConfig cfg = PendulumConfig.builder()
+                    .length(Math.max(1, Math.min(8, this.length)))
+                    .maxAngleRad(Math.toRadians(28.0))
+                    .cellSize(1.0 / 16.0)
+                    .gravity(9.8)
+                    .windGain(0.22)
+                    .dampingRatio(0.40)
+                    .hysteresisCells(0.55)
+                    .build();
+            this.solver = new PendulumSim(cfg);
             Vec3 off = col.visualOffset();
             this.anchorX = this.anchorPos.getX() + off.x;
             this.anchorY = (this.upward ? this.anchorPos.getY() : this.anchorPos.getY() + 1.0) + off.y;
@@ -223,8 +231,8 @@ public final class VoxHangingPlantService {
             }
         }
 
-        ReVoxQuality quality = ReVoxEngine.qualityPreset();
-        if (quality == ReVoxQuality.OFF || !VoxelSwayConfigState.isHangingPlantsActive()) {
+        VoxelSwayQuality quality = VoxelSwayConfigState.qualityPreset();
+        if (quality == VoxelSwayQuality.OFF || !VoxelSwayConfigState.isHangingPlantsActive()) {
             if (!ENTRIES.isEmpty() || !DYNAMIC_BLOCKS.isEmpty()) {
                 clearWithDirtySections(mc);
             }
@@ -285,7 +293,7 @@ public final class VoxHangingPlantService {
             DynamicBlockRegistry.markSectionsDirtyBatch(mc, DIRTY_SCRATCH);
         }
 
-        boolean entityPush = ReVoxEngine.playerPush();
+        boolean entityPush = VoxelSwayConfigState.playerPush();
         if (entityPush) {
             collectNearbyEntities(level, mc.player);
         }
@@ -323,7 +331,13 @@ public final class VoxHangingPlantService {
             } else {
                 e.calmTicks = 0;
             }
-            e.solver.step(wx, wy, wz, timeSec, stepDt);
+            if (stepDt > 0.05) {
+                double halfDt = stepDt * 0.5;
+                e.solver.step(wx, wy, wz, timeSec - halfDt, halfDt);
+                e.solver.step(wx, wy, wz, timeSec, halfDt);
+            } else {
+                e.solver.step(wx, wy, wz, timeSec, stepDt);
+            }
             updateStableTip(e);
         }
     }
@@ -372,7 +386,7 @@ public final class VoxHangingPlantService {
         RETIRING.add(new RetiringColumn(e));
     }
 
-    private static int maxEntriesFor(ReVoxQuality quality) {
+    private static int maxEntriesFor(VoxelSwayQuality quality) {
         return switch (quality) {
             case LOW -> 32;
             case STANDARD -> 64;

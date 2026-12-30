@@ -1,8 +1,9 @@
 package com.kuronami.voxelsway.client.banner;
 
-import com.kuronami.revox.core.mesh.BakedVoxelMesh;
-import com.kuronami.revox.impl.client.IrisCompat;
-import com.kuronami.revox.impl.client.VoxelMeshSubmitter;
+import com.kuronami.cubic.api.voxel.VoxelFrame;
+import com.kuronami.cubic.client.v1.CubicRenderer;
+import com.kuronami.cubic.client.v1.RenderOptions;
+import com.kuronami.cubic.client.v1.ShaderCompat;
 import com.kuronami.voxelsway.client.VoxelSwayClientRuntime;
 import com.kuronami.voxelsway.client.config.VoxelSwayConfigState;
 import com.mojang.blaze3d.vertex.PoseStack;
@@ -70,11 +71,9 @@ public final class VoxBannerRenderer implements BlockEntityRenderer<BannerBlockE
             return;
         }
 
-        boolean shadowPass = IrisCompat.isRenderingShadowPass();
-        BakedVoxelMesh mesh = shadowPass
-                ? VoxBannerRegistry.getReadyBannerShadowMesh(state.blockPos)
-                : VoxelSwayClientRuntime.getReadyBannerMesh(state.blockPos);
-        if (mesh == null) {
+        boolean shadowPass = ShaderCompat.isShadowPass();
+        VoxelFrame frame = VoxelSwayClientRuntime.getReadyBannerFrame(state.blockPos);
+        if (frame == null || frame.isEmpty()) {
             VoxelSwayClientRuntime.registerSeenBanner(state.blockPos);
             this.vanillaDelegate.submit(state, poseStack, collector, camera);
             return;
@@ -94,12 +93,12 @@ public final class VoxBannerRenderer implements BlockEntityRenderer<BannerBlockE
         }
         poseStack.popPose();
 
+        boolean isNether = mc.level.dimension() == Level.NETHER;
+        RenderOptions opts = VoxelSwayClientRuntime.renderOptions(isNether);
         if (shadowPass) {
-            VoxelMeshSubmitter.submitShadow(mesh, poseStack, collector, state.lightCoords, 0.0F, 0.0F, 0.0F);
+            CubicRenderer.drawShadowWithPose(frame, poseStack, collector, opts);
         } else {
-            boolean isNether = mc.level.dimension() == Level.NETHER;
-            VoxelMeshSubmitter.submit(mesh, poseStack, collector, state.lightCoords, false, isNether,
-                    0.0F, 0.0F, 0.0F);
+            CubicRenderer.drawWithPose(frame, poseStack, state.lightCoords, collector, opts);
         }
     }
 

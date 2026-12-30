@@ -1,6 +1,6 @@
 package com.kuronami.voxelsway.neoforge;
 
-import com.kuronami.revox.impl.client.CompatModDetector;
+import com.kuronami.voxelsway.client.compat.CompatModDetector;
 import com.kuronami.voxelsway.VoxelSwayConstants;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;

@@ -1,8 +1,10 @@
 package com.kuronami.voxelsway.client.mixin;
 
-import com.kuronami.revox.core.mesh.BakedVoxelMesh;
-import com.kuronami.revox.impl.client.IrisCompat;
-import com.kuronami.revox.impl.client.VoxelMeshSubmitter;
+import com.kuronami.cubic.api.voxel.VoxelFrame;
+import com.kuronami.cubic.client.v1.CubicRenderer;
+import com.kuronami.cubic.client.v1.RenderOptions;
+import com.kuronami.cubic.client.v1.ShaderCompat;
+import com.kuronami.voxelsway.client.VoxelSwayClientRuntime;
 import com.kuronami.voxelsway.client.config.VoxelSwayConfigState;
 import com.kuronami.voxelsway.client.leash.VoxLeashSupport;
 import com.mojang.blaze3d.vertex.PoseStack;
@@ -45,10 +47,10 @@ public abstract class LeashFeatureRendererMixin
         if (leashState == null) {
             return;
         }
-        boolean shadowPass = IrisCompat.isRenderingShadowPass();
-        BakedVoxelMesh mesh = VoxLeashSupport.getReadyMeshForState(
-                leashState.start, leashState.end, shadowPass);
-        if (mesh == null || mesh.quadCount() <= 0) {
+        boolean shadowPass = ShaderCompat.isShadowPass();
+        VoxelFrame frame = VoxLeashSupport.getReadyFrameForState(
+                leashState.start, leashState.end);
+        if (frame == null || frame.isEmpty()) {
             return;
         }
 
@@ -58,15 +60,14 @@ public abstract class LeashFeatureRendererMixin
         float offZ = poseMat.m32() + (float) leashState.offset.z;
 
         PoseStack identity = new PoseStack();
-        VertexConsumer vc = this.getVertexBuilder(RenderTypes.entitySolid(VoxelMeshSubmitter.WHITE_16X16));
+        VertexConsumer vc = this.getVertexBuilder(RenderTypes.entitySolid(CubicRenderer.WHITE_TEXTURE));
+        boolean isNether = mc.level.dimension() == Level.NETHER;
+        RenderOptions opts = VoxelSwayClientRuntime.renderOptions(isNether, offX, offY, offZ);
         if (shadowPass) {
-            VoxelMeshSubmitter.emitShadowToConsumer(mesh, identity.last(), vc,
-                    LightCoordsUtil.FULL_BRIGHT, offX, offY, offZ);
+            CubicRenderer.emitShadowToConsumer(frame, identity.last(), vc, opts);
         } else {
             int packedLight = LightCoordsUtil.pack(leashState.startBlockLight, leashState.startSkyLight);
-            boolean isNether = mc.level.dimension() == Level.NETHER;
-            VoxelMeshSubmitter.emitToConsumer(mesh, identity.last(), vc, packedLight, false, isNether,
-                    offX, offY, offZ);
+            CubicRenderer.emitToConsumer(frame, identity.last(), vc, packedLight, opts);
         }
         ci.cancel();
     }

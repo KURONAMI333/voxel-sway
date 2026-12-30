@@ -1,7 +1,7 @@
 package com.kuronami.voxelsway.client.fishing;
 
-import com.kuronami.revox.impl.client.IrisCompat;
-import com.kuronami.revox.impl.client.VoxelMeshSubmitter;
+import com.kuronami.cubic.client.v1.CubicRenderer;
+import com.kuronami.cubic.client.v1.ShaderCompat;
 import com.kuronami.voxelsway.client.config.VoxelSwayConfigState;
 import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.blaze3d.vertex.VertexConsumer;
@@ -32,7 +32,7 @@ public final class VoxFishingHookRenderer extends FishingHookRenderer {
     private static final ResourceLocation TEXTURE_LOCATION =
             new ResourceLocation("textures/entity/fishing_hook.png");
     private static final RenderType RENDER_TYPE = RenderType.entityCutout(TEXTURE_LOCATION);
-    private static final RenderType LINE_RENDER_TYPE = RenderType.entitySolid(VoxelMeshSubmitter.WHITE_16X16);
+    private static final RenderType LINE_RENDER_TYPE = RenderType.entitySolid(CubicRenderer.WHITE_TEXTURE);
     private static final float HALF_WIDTH = 0.0040f;
     private static final float MIN_HALF_WIDTH = 0.0010f;
     private static final float SEG_OVERLAP = 0.002f;
@@ -74,7 +74,7 @@ public final class VoxFishingHookRenderer extends FishingHookRenderer {
         poseStack.popPose();
         poseStack.popPose();
 
-        boolean shadowPass = IrisCompat.isRenderingShadowPass();
+        boolean shadowPass = ShaderCompat.isShadowPass();
         Vec3 camPos = mc.gameRenderer.getMainCamera().getPosition();
         Vec3 anchor = hook.getPosition(partialTick).add(0.0, 0.25, 0.0);
         float attack = player.getAttackAnim(partialTick);

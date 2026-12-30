@@ -1,8 +1,9 @@
 package com.kuronami.voxelsway.client.banner;
 
-import com.kuronami.revox.core.mesh.BakedVoxelMesh;
-import com.kuronami.revox.impl.client.IrisCompat;
-import com.kuronami.revox.impl.client.VoxelMeshSubmitter;
+import com.kuronami.cubic.api.voxel.VoxelFrame;
+import com.kuronami.cubic.client.v1.CubicRenderer;
+import com.kuronami.cubic.client.v1.RenderOptions;
+import com.kuronami.cubic.client.v1.ShaderCompat;
 import com.kuronami.voxelsway.client.VoxelSwayClientRuntime;
 import com.kuronami.voxelsway.client.config.VoxelSwayConfigState;
 import com.mojang.blaze3d.vertex.PoseStack;
@@ -27,8 +28,8 @@ import net.minecraft.world.phys.AABB;
 import org.joml.Matrix4f;
 
 /**
- * Strictly read-only banner renderer: vanilla keeps the pole/bar transform, and the voxelized
- * cloth is submitted outside that transform.
+ * Strictly read-only banner renderer: vanilla keeps the pole/bar transform, and the immutable
+ * voxelized cloth {@link VoxelFrame} is submitted outside that transform via {@link CubicRenderer}.
  */
 public final class VoxBannerRenderer implements BlockEntityRenderer<BannerBlockEntity> {
     private final BannerRenderer vanillaDelegate;
@@ -61,11 +62,8 @@ public final class VoxBannerRenderer implements BlockEntityRenderer<BannerBlockE
             return;
         }
 
-        boolean shadowPass = IrisCompat.isRenderingShadowPass();
-        BakedVoxelMesh mesh = shadowPass
-                ? VoxBannerRegistry.getReadyBannerShadowMesh(be.getBlockPos())
-                : VoxelSwayClientRuntime.getReadyBannerMesh(be.getBlockPos());
-        if (mesh == null) {
+        VoxelFrame frame = VoxelSwayClientRuntime.getReadyBannerFrame(be.getBlockPos());
+        if (frame == null || frame.isEmpty()) {
             VoxelSwayClientRuntime.registerSeenBanner(be.getBlockPos());
             vanillaDelegate.render(be, partialTick, poseStack, bufferSource, packedLight, packedOverlay);
             return;
@@ -92,12 +90,12 @@ public final class VoxBannerRenderer implements BlockEntityRenderer<BannerBlockE
         poseStack.popPose();
         poseStack.popPose();
 
-        VertexConsumer clothVc = bufferSource.getBuffer(RenderType.entitySolid(VoxelMeshSubmitter.WHITE_16X16));
-        if (shadowPass) {
-            VoxelMeshSubmitter.submitShadow(mesh, poseStack.last(), clothVc, packedLight, 0.0F, 0.0F, 0.0F);
+        if (ShaderCompat.isShadowPass()) {
+            CubicRenderer.drawShadowWithPose(frame, poseStack, bufferSource, RenderOptions.DEFAULT);
         } else {
             boolean isNether = be.getLevel().dimension() == Level.NETHER;
-            VoxelMeshSubmitter.submit(mesh, poseStack.last(), clothVc, packedLight, false, isNether, 0.0F, 0.0F, 0.0F);
+            CubicRenderer.drawWithPose(frame, poseStack, packedLight, bufferSource,
+                    VoxelSwayClientRuntime.renderOptions(isNether));
         }
     }
 

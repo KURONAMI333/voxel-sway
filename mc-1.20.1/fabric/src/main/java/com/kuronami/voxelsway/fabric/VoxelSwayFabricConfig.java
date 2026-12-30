@@ -2,6 +2,7 @@ package com.kuronami.voxelsway.fabric;
 
 import com.kuronami.voxelsway.client.config.ToggleMode;
 import com.kuronami.voxelsway.client.config.VoxelSwayConfigState;
+import com.kuronami.voxelsway.client.config.VoxelSwayQuality;
 import java.util.List;
 import net.minecraftforge.common.ForgeConfigSpec;
 
@@ -11,6 +12,11 @@ import net.minecraftforge.common.ForgeConfigSpec;
 public final class VoxelSwayFabricConfig {
 
     public static final ForgeConfigSpec SPEC;
+    public static final ForgeConfigSpec.EnumValue<VoxelSwayQuality> QUALITY_PRESET;
+    public static final ForgeConfigSpec.IntValue SIM_HZ;
+    public static final ForgeConfigSpec.DoubleValue WIND_STRENGTH;
+    public static final ForgeConfigSpec.BooleanValue PLAYER_PUSH;
+    public static final ForgeConfigSpec.IntValue VANILLA_SHADE_MODE;
     public static final ForgeConfigSpec.EnumValue<ToggleMode> BANNERS;
     public static final ForgeConfigSpec.BooleanValue CAPTAIN_HEAD_BANNERS;
     public static final ForgeConfigSpec.EnumValue<ToggleMode> LEASHES;
@@ -27,6 +33,31 @@ public final class VoxelSwayFabricConfig {
 
     static {
         ForgeConfigSpec.Builder builder = new ForgeConfigSpec.Builder();
+
+        QUALITY_PRESET = builder
+                .comment("Overall simulation budget and LOD distance tier (OFF / LOW / STANDARD / HIGH).")
+                .translation("voxel_sway.configuration.qualityPreset")
+                .defineEnum("qualityPreset", VoxelSwayQuality.STANDARD);
+
+        SIM_HZ = builder
+                .comment("Physics and re-voxelization update rate per second (12-60, default 20).")
+                .translation("voxel_sway.configuration.simHz")
+                .defineInRange("simHz", 20, 12, 60);
+
+        WIND_STRENGTH = builder
+                .comment("Global multiplier for the shared wind field (0.0-2.5, default 1.0).")
+                .translation("voxel_sway.configuration.windStrength")
+                .defineInRange("windStrength", 1.0, 0.0, 2.5);
+
+        PLAYER_PUSH = builder
+                .comment("Allow nearby players and entities to push and disturb voxelized cloth and hanging objects.")
+                .translation("voxel_sway.configuration.playerPush")
+                .define("playerPush", true);
+
+        VANILLA_SHADE_MODE = builder
+                .comment("When shaders are off: 1 = block-like directional face shading (matches wool), 0 = true outward normals.")
+                .translation("voxel_sway.configuration.vanillaShadeMode")
+                .defineInRange("vanillaShadeMode", 1, 0, 1);
 
         BANNERS = builder
                 .comment("Re-voxelize standing and wall banners (AUTO yields to Physics Mod / Banner Physics).")
@@ -103,6 +134,11 @@ public final class VoxelSwayFabricConfig {
         if (!SPEC.isLoaded()) {
             return;
         }
+        VoxelSwayConfigState.setQualityPreset(QUALITY_PRESET.get());
+        VoxelSwayConfigState.setSimHz(SIM_HZ.get());
+        VoxelSwayConfigState.setWindStrength(WIND_STRENGTH.get().floatValue());
+        VoxelSwayConfigState.setPlayerPush(PLAYER_PUSH.get());
+        VoxelSwayConfigState.setVanillaShadeMode(VANILLA_SHADE_MODE.get());
         VoxelSwayConfigState.setBanners(BANNERS.get());
         VoxelSwayConfigState.setCaptainHeadBanners(CAPTAIN_HEAD_BANNERS.get());
         VoxelSwayConfigState.setLeashes(LEASHES.get());

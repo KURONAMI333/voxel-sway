@@ -1,9 +1,10 @@
 package com.kuronami.voxelsway.client.leash;
 
-import com.kuronami.revox.core.mesh.BakedVoxelMesh;
-import com.kuronami.revox.core.raster.LineVoxelizer;
-import com.kuronami.revox.core.sim.RopeSolver;
-import com.kuronami.revox.impl.client.ReVoxEngine;
+import com.kuronami.cubic.api.motion.RopeConfig;
+import com.kuronami.cubic.api.motion.RopeSim;
+import com.kuronami.cubic.api.voxel.GridSpec;
+import com.kuronami.cubic.api.voxel.VoxelColor;
+import com.kuronami.cubic.api.voxel.VoxelFrame;
 import com.kuronami.voxelsway.client.VoxelSwayClientRuntime;
 import com.kuronami.voxelsway.client.config.VoxelSwayConfigState;
 import java.util.ArrayList;
@@ -22,9 +23,9 @@ import net.minecraft.world.phys.Vec3;
 import net.minecraft.world.phys.shapes.VoxelShape;
 
 /**
- * Voxelized entity leashes: a 16-node {@link RopeSolver} runs during the client tick for each
+ * Voxelized entity leashes: a 16-node {@link RopeSim} runs during the client tick for each
  * leash pair within 48 blocks (anchor-relative around {@code (0, 0, 0)}), and the result is
- * rasterized with {@link LineVoxelizer}.
+ * baked into an immutable {@link VoxelFrame} via {@code GridBaker}.
  */
 public final class VoxLeashSupport {
 
@@ -33,13 +34,24 @@ public final class VoxLeashSupport {
     private static final double SLACK_FACTOR = 1.018;
     private static final double TERRAIN_CLEARANCE = 0.0625;
     private static final double MAX_CLAMP_RISE = 0.75;
-    private static final int[] COLORS = { 0xFF80664D, 0xFF594736 };
+    private static final int[] COLORS = {
+        VoxelColor.packRgb(0x80664D, false),
+        VoxelColor.packRgb(0x594736, false)
+    };
     private static final int PATTERN_REPEAT = 2;
 
+    private static final RopeConfig LEASH_ROPE_CONFIG = RopeConfig.builder()
+            .nodeCount(NODE_COUNT)
+            .cellSize(1.0 / 16.0)
+            .gravity(9.8)
+            .hysteresisCells(0.62)
+            .pbdIterations(4)
+            .maxDispPerStep(0.25)
+            .build();
+
     private static final class Entry {
-        final RopeSolver solver = new RopeSolver(NODE_COUNT);
-        final BakedVoxelMesh colorMesh = new BakedVoxelMesh();
-        final BakedVoxelMesh shadowMesh = new BakedVoxelMesh();
+        final RopeSim solver = new RopeSim(LEASH_ROPE_CONFIG);
+        volatile VoxelFrame frame = VoxelFrame.EMPTY;
         final double[] clamped = new double[NODE_COUNT * 3];
         final double[] lastMeshed = new double[NODE_COUNT * 3];
         boolean lastAnyClamped;
@@ -52,7 +64,6 @@ public final class VoxLeashSupport {
     }
 
     private static final Map<Long, Entry> LEASHES = new ConcurrentHashMap<>();
-    private static final LineVoxelizer LINE_VOXELIZER = new LineVoxelizer();
 
     private VoxLeashSupport() {
     }
@@ -70,7 +81,7 @@ public final class VoxLeashSupport {
     }
 
     public static void tick(Minecraft mc, ClientLevel level, double timeSec, double dt, long simTick) {
-        int maxRopes = ReVoxEngine.qualityPreset().maxRopes();
+        int maxRopes = VoxelSwayConfigState.qualityPreset().maxRopes();
         if (!VoxelSwayConfigState.isLeashesActive() || maxRopes <= 0) {
             LEASHES.clear();
             return;
@@ -120,8 +131,9 @@ public final class VoxLeashSupport {
                     e.solver.positions(), e.clamped);
             boolean clampChanged = hasClampChanged(anyClamped, e.lastAnyClamped, e.clamped, e.lastMeshed);
             if (!e.meshedOnce || e.solver.wasStableChanged() || clampChanged) {
-                LINE_VOXELIZER.meshPolyline(e.clamped, NODE_COUNT, COLORS, PATTERN_REPEAT,
-                        e.colorMesh, e.shadowMesh);
+                e.frame = VoxelSwayClientRuntime.sharedBaker().bakeCustom(
+                        GridSpec.SUB_16, e.frame, true,
+                        writer -> writer.drawPolyline(e.clamped, NODE_COUNT, COLORS, PATTERN_REPEAT));
                 System.arraycopy(e.clamped, 0, e.lastMeshed, 0, NODE_COUNT * 3);
                 e.lastAnyClamped = anyClamped;
                 e.meshedOnce = true;
@@ -187,18 +199,14 @@ public final class VoxLeashSupport {
         return false;
     }
 
-    public static BakedVoxelMesh getReadyMesh(Entity holder, Entity entity) {
-        return getReadyMesh(holder, entity, false);
-    }
-
-    public static BakedVoxelMesh getReadyMesh(Entity holder, Entity entity, boolean shadow) {
+    public static VoxelFrame getReadyFrame(Entity holder, Entity entity) {
         if (holder == null || entity == null) {
             return null;
         }
         Entry e = LEASHES.get(key(holder, entity));
-        if (e == null || !e.meshedOnce) {
+        if (e == null || !e.meshedOnce || e.frame.isEmpty()) {
             return null;
         }
-        return shadow ? e.shadowMesh : e.colorMesh;
+        return e.frame;
     }
 }

@@ -1,16 +1,15 @@
 package com.kuronami.voxelsway.client.cape;
 
-import com.kuronami.revox.api.ReVoxQuality;
-import com.kuronami.revox.core.grid.VoxelField;
-import com.kuronami.revox.core.mesh.BakedVoxelMesh;
-import com.kuronami.revox.core.mesh.VoxelMesher;
-import com.kuronami.revox.core.raster.QuadVoxelizer;
-import com.kuronami.revox.core.sim.ClothSolver;
-import com.kuronami.revox.core.sim.SimInput;
-import com.kuronami.revox.impl.client.ReVoxEngine;
-import com.kuronami.revox.impl.texture.TextureSamplerUtil;
+import com.kuronami.cubic.api.motion.ClothConfig;
+import com.kuronami.cubic.api.motion.ClothSim;
+import com.kuronami.cubic.api.motion.MotionStep;
+import com.kuronami.cubic.api.voxel.GridSpec;
+import com.kuronami.cubic.api.voxel.VoxelFrame;
+import com.kuronami.cubic.api.voxel.VoxelTexture;
+import com.kuronami.cubic.client.v1.TextureSampler;
 import com.kuronami.voxelsway.client.VoxelSwayClientRuntime;
 import com.kuronami.voxelsway.client.config.VoxelSwayConfigState;
+import com.kuronami.voxelsway.client.config.VoxelSwayQuality;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashSet;
@@ -32,20 +31,28 @@ import net.minecraft.world.item.Items;
 
 /**
  * Player cape cloth simulation. The cloth is stepped in entity-relative coordinates around
- * {@code (0, 0, 0)} during the client tick and rasterized into a cape-local voxel mesh that
- * {@code CapeLayerMixin} places at the player's interpolated shoulder position.
+ * {@code (0, 0, 0)} during the client tick and rasterized into a cape-local {@link VoxelFrame}
+ * that {@code CapeLayerMixin} places at the player's interpolated shoulder position.
  */
 public final class VoxCapeService {
 
     private static final int CAPE_W = 10;
     private static final int CAPE_H = 16;
+    private static final int CAPE_COLS = 6;
+    private static final int CAPE_ROWS = 10;
+    private static final double CAPE_BACK_OFFSET = 0.0625;
+
+    private static final ClothConfig CAPE_CLOTH_CONFIG = ClothConfig.builder()
+            .cols(CAPE_COLS)
+            .rows(CAPE_ROWS)
+            .width(10.0 / 16.0)
+            .height(16.0 / 16.0)
+            .build();
 
     public static final class Entry {
-        final ClothSolver cloth = ClothSolver.forCape();
-        final VoxelField field = new VoxelField();
-        final BakedVoxelMesh colorMesh = new BakedVoxelMesh();
-        final BakedVoxelMesh shadowMesh = new BakedVoxelMesh();
-        final SimInput in = new SimInput();
+        final ClothSim cloth = new ClothSim(CAPE_CLOTH_CONFIG);
+        final MotionStep step = new MotionStep();
+        VoxelFrame frame = VoxelFrame.EMPTY;
         boolean simulatedOnce;
         ResourceLocation lastTexture;
 
@@ -57,7 +64,7 @@ public final class VoxCapeService {
             if (tex == null) {
                 return;
             }
-            int[] cropped = getOrCropCapeFront(tex);
+            VoxelTexture cropped = getOrCropCapeFront(tex);
             if (cropped == null) {
                 return;
             }
@@ -71,21 +78,43 @@ public final class VoxCapeService {
             double vyBps = (player.getY() - player.yo) * 20.0;
             double vzBps = (player.getZ() - player.zo) * 20.0;
 
-            in.timeSec = timeSec;
-            in.dt = dt;
-            VoxelSwayClientRuntime.fillEnvironment(level, envX, envY, envZ, timeSec, in);
-            cloth.stepCape(in, 0.0, 0.0, 0.0, yaw, lean, vxBps, vyBps, vzBps);
-            QUAD_VOXELIZER.rasterize(cloth, cropped, CAPE_W, CAPE_H, field, false, 0.0f, false);
-            VOXEL_MESHER.meshWithShadow(field, colorMesh, shadowMesh);
+            float[] wind = VoxelSwayClientRuntime.sampleWind(level, envX, envY, envZ, timeSec);
+            step.setWind(wind[0], wind[1], wind[2]);
+            step.timeSec = timeSec;
+            step.dt = dt;
+
+            double yawRad = Math.toRadians(yaw);
+            double sinYaw = Math.sin(yawRad);
+            double cosYaw = Math.cos(yawRad);
+            double backX = sinYaw;
+            double backZ = -cosYaw;
+            double rightX = -cosYaw;
+            double rightZ = -sinYaw;
+            double cosLean = Math.cos(lean);
+            double sinLean = Math.sin(lean);
+
+            boolean changed = cloth.stepMovingPinStrip(
+                    step,
+                    backX * CAPE_BACK_OFFSET, 0.0, backZ * CAPE_BACK_OFFSET,
+                    rightX, rightZ,
+                    backX * cosLean, sinLean, backZ * cosLean,
+                    CAPE_BACK_OFFSET * (1.0 - cosLean),
+                    vxBps, vyBps, vzBps);
+            boolean textureChanged = !tex.equals(lastTexture);
+            if (!simulatedOnce || changed || textureChanged) {
+                VoxelFrame prev = textureChanged ? null : this.frame;
+                this.frame = VoxelSwayClientRuntime.SHARED_BAKER.bakeCustom(
+                        GridSpec.SUB_16, prev, false,
+                        writer -> writer.drawClothGrid(
+                                cloth.stablePositions(), CAPE_COLS, CAPE_ROWS, cropped));
+                lastTexture = tex;
+            }
             simulatedOnce = true;
-            lastTexture = tex;
         }
     }
 
     private static final Map<UUID, Entry> CAPES = new ConcurrentHashMap<>();
-    private static final Map<ResourceLocation, int[]> CROPPED_CAPES = new ConcurrentHashMap<>();
-    private static final QuadVoxelizer QUAD_VOXELIZER = new QuadVoxelizer();
-    private static final VoxelMesher VOXEL_MESHER = new VoxelMesher();
+    private static final Map<ResourceLocation, VoxelTexture> CROPPED_CAPES = new ConcurrentHashMap<>();
 
     private VoxCapeService() {
     }
@@ -95,18 +124,17 @@ public final class VoxCapeService {
      * reference space, scaling automatically for HD cape textures) to prevent transparent padding
      * pixels from leaking into the voxelized mesh.
      */
-    private static int[] getOrCropCapeFront(ResourceLocation tex) {
-        int[] cached = CROPPED_CAPES.get(tex);
+    private static VoxelTexture getOrCropCapeFront(ResourceLocation tex) {
+        VoxelTexture cached = CROPPED_CAPES.get(tex);
         if (cached != null) {
             return cached;
         }
-        TextureSamplerUtil.PixelBuffer pb = TextureSamplerUtil.sampleDynamicTexture(tex);
-        if (pb == null || pb.width() <= 0 || pb.height() <= 0 || pb.argb() == null) {
+        VoxelTexture srcTex = TextureSampler.readDynamic(tex);
+        if (srcTex == null || srcTex.width() <= 0 || srcTex.height() <= 0) {
             return null;
         }
-        int w = pb.width();
-        int h = pb.height();
-        int[] src = pb.argb();
+        int w = srcTex.width();
+        int h = srcTex.height();
         double scaleX = w / 64.0;
         double scaleY = h / 32.0;
         int[] out = new int[CAPE_W * CAPE_H];
@@ -118,7 +146,6 @@ public final class VoxCapeService {
                 sy = h - 1;
             }
             int dstRow = vy * CAPE_W;
-            int srcRow = sy * w;
             for (int vx = 0; vx < CAPE_W; vx++) {
                 int sx = (int) ((1.0 + vx + 0.5) * scaleX);
                 if (sx < 0) {
@@ -126,15 +153,16 @@ public final class VoxCapeService {
                 } else if (sx >= w) {
                     sx = w - 1;
                 }
-                out[dstRow + vx] = src[srcRow + sx] | 0xFF000000;
+                out[dstRow + vx] = srcTex.argb(sx, sy) | 0xFF000000;
             }
         }
-        CROPPED_CAPES.put(tex, out);
-        return out;
+        VoxelTexture cropped = VoxelTexture.of(CAPE_W, CAPE_H, out);
+        CROPPED_CAPES.put(tex, cropped);
+        return cropped;
     }
 
     public static void tick(Minecraft mc, ClientLevel level, double timeSec, double dt, long simTick) {
-        ReVoxQuality quality = ReVoxEngine.qualityPreset();
+        VoxelSwayQuality quality = VoxelSwayConfigState.qualityPreset();
         int maxCapes = quality.maxCapes();
         if (!VoxelSwayConfigState.isPlayerCapesActive() || maxCapes <= 0) {
             CAPES.clear();
@@ -190,19 +218,15 @@ public final class VoxCapeService {
         return !chest.is(Items.ELYTRA);
     }
 
-    public static BakedVoxelMesh getReadyCapeMesh(UUID id) {
-        return getReadyCapeMesh(id, false);
-    }
-
-    public static BakedVoxelMesh getReadyCapeMesh(UUID id, boolean shadow) {
+    public static VoxelFrame getReadyCapeFrame(UUID id) {
         if (id == null) {
             return null;
         }
         Entry e = CAPES.get(id);
-        if (e == null || !e.simulatedOnce) {
+        if (e == null || !e.simulatedOnce || e.frame.isEmpty()) {
             return null;
         }
-        return shadow ? e.shadowMesh : e.colorMesh;
+        return e.frame;
     }
 
     public static void clearTextures() {

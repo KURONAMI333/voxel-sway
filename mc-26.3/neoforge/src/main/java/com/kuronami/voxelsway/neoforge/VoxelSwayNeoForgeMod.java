@@ -1,8 +1,8 @@
 package com.kuronami.voxelsway.neoforge;
 
-import com.kuronami.revox.impl.client.CompatModDetector;
 import com.kuronami.voxelsway.VoxelSwayConstants;
 import com.kuronami.voxelsway.client.VoxelSwayClientRuntime;
+import com.kuronami.voxelsway.client.compat.CompatModDetector;
 import com.kuronami.voxelsway.client.banner.VoxBannerRenderer;
 import com.kuronami.voxelsway.client.fishing.VoxFishingHookRenderer;
 import com.kuronami.voxelsway.client.model.ModdedBlockGeometryDetector;
@@ -79,6 +79,7 @@ public final class VoxelSwayNeoForgeMod {
         CompatModDetector.resolve(id -> ModList.get().isLoaded(id));
         StackedShellRenderer.registerRenderType(
                 RenderType.create("voxel_sway_shell_cutout", StackedShellRenderer.shellRenderSetup()));
+        StackedShellRenderer.registerIrisPipelineIfPresent();
     }
 
     private static void onRegisterRenderPipelines(RegisterRenderPipelinesEvent event) {

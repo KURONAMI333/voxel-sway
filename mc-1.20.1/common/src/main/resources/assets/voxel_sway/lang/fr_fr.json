@@ -32,5 +32,19 @@
   "voxel_sway.configuration.blockBlacklist.tooltip": "Identifiants de blocs exclus des coques 3D voxel et du balancement dynamique ('modid:block_name' ou joker 'modid:*').",
   "voxel_sway.toggle.auto": "Auto",
   "voxel_sway.toggle.force_on": "Forcer activé",
-  "voxel_sway.toggle.off": "Désactivé"
+  "voxel_sway.toggle.off": "Désactivé",
+  "voxel_sway.configuration.qualityPreset": "Préréglage de qualité",
+  "voxel_sway.configuration.qualityPreset.tooltip": "Contrôle les budgets de simulation actifs et les distances LOD de Voxel Sway (Désactivé / Bas / Standard / Élevé).",
+  "voxel_sway.configuration.simHz": "Fréquence de simulation (Hz)",
+  "voxel_sway.configuration.simHz.tooltip": "Fréquence de mise à jour par seconde de la physique et de la voxélisation (12-60, par défaut 20).",
+  "voxel_sway.configuration.windStrength": "Force du vent",
+  "voxel_sway.configuration.windStrength.tooltip": "Multiplicateur global de la force du vent pour Voxel Sway (0.0-2.5, par défaut 1.0).",
+  "voxel_sway.configuration.playerPush": "Poussée des entités et joueurs",
+  "voxel_sway.configuration.playerPush.tooltip": "Permet aux joueurs et entités proches de pousser et perturber les tissus voxélisés et objets suspendus.",
+  "voxel_sway.configuration.vanillaShadeMode": "Mode d’ombrage Vanilla",
+  "voxel_sway.configuration.vanillaShadeMode.tooltip": "Sans shaders : 1 = ombrage directionnel par face type bloc (identique à la laine), 0 = normales sortantes réelles.",
+  "voxel_sway.quality.off": "Désactivé",
+  "voxel_sway.quality.low": "Bas",
+  "voxel_sway.quality.standard": "Standard",
+  "voxel_sway.quality.high": "Élevé"
 }

@@ -1,8 +1,9 @@
 package com.kuronami.voxelsway.client.mixin;
 
-import com.kuronami.revox.core.mesh.BakedVoxelMesh;
-import com.kuronami.revox.impl.client.IrisCompat;
-import com.kuronami.revox.impl.client.VoxelMeshSubmitter;
+import com.kuronami.cubic.api.voxel.VoxelFrame;
+import com.kuronami.cubic.client.v1.CubicRenderer;
+import com.kuronami.cubic.client.v1.ShaderCompat;
+import com.kuronami.voxelsway.client.VoxelSwayClientRuntime;
 import com.kuronami.voxelsway.client.banner.VoxCaptainBannerService;
 import com.kuronami.voxelsway.client.config.VoxelSwayConfigState;
 import com.mojang.blaze3d.vertex.PoseStack;
@@ -13,7 +14,6 @@ import net.minecraft.client.model.EntityModel;
 import net.minecraft.client.model.HeadedModel;
 import net.minecraft.client.model.geom.ModelLayers;
 import net.minecraft.client.model.geom.ModelPart;
-import net.minecraft.client.renderer.LightTexture;
 import net.minecraft.client.renderer.MultiBufferSource;
 import net.minecraft.client.renderer.RenderType;
 import net.minecraft.client.renderer.entity.RenderLayerParent;
@@ -73,7 +73,9 @@ public abstract class CustomHeadLayerMixin<T extends LivingEntity, M extends Ent
             PoseStack poseStack, MultiBufferSource bufferSource, int packedLight, T entity,
             float limbSwing, float limbSwingAmount, float partialTick, float ageInTicks,
             float netHeadYaw, float headPitch, CallbackInfo ci) {
-        if (!VoxelSwayConfigState.isCaptainHeadBannersActive()) {
+        // In MC 1.20.1, shader shadow passes use light-space view matrices rather than the main
+        // camera pose; match CapeLayerMixin by falling back to vanilla head-banner shadow geometry.
+        if (!VoxelSwayConfigState.isCaptainHeadBannersActive() || ShaderCompat.isShadowPass()) {
             return;
         }
         ItemStack stack = entity.getItemBySlot(EquipmentSlot.HEAD);
@@ -87,9 +89,12 @@ public abstract class CustomHeadLayerMixin<T extends LivingEntity, M extends Ent
         if (poseStack.last().pose().determinant() <= 0.0f) {
             return;
         }
-        boolean shadowPass = IrisCompat.isRenderingShadowPass();
-        BakedVoxelMesh mesh = VoxCaptainBannerService.getReadyMesh(entity.getId(), shadowPass);
-        if (mesh == null || mesh.quadCount() <= 0) {
+        VoxelFrame frame = VoxCaptainBannerService.getReadyFrame(entity.getId());
+        if (frame == null || frame.isEmpty()) {
+            return;
+        }
+        PoseStack camAligned = VoxelSwayClientRuntime.createCameraAlignedPoseStack();
+        if (camAligned == null) {
             return;
         }
 
@@ -121,21 +126,14 @@ public abstract class CustomHeadLayerMixin<T extends LivingEntity, M extends Ent
         voxelsway$pole.render(poseStack, poleVc, packedLight, OverlayTexture.NO_OVERLAY);
         voxelsway$bar.render(poseStack, poleVc, packedLight, OverlayTexture.NO_OVERLAY);
 
-        // Locate the top bar center in camera-relative world space, then draw the cloth world-axis-aligned.
+        // barPos is already in camera-rotated view space; preserve camera rotation for world-axis cloth.
         Vector3f barPos = poseStack.last().pose().transformPosition(new Vector3f(0.0F, -1.9375F, 0.0F));
         poseStack.popPose();
 
-        PoseStack worldPose = new PoseStack();
-        worldPose.translate(barPos.x, barPos.y, barPos.z);
-        VertexConsumer clothVc = bufferSource.getBuffer(RenderType.entitySolid(VoxelMeshSubmitter.WHITE_16X16));
-        if (shadowPass) {
-            VoxelMeshSubmitter.submitShadow(mesh, worldPose.last(), clothVc,
-                    LightTexture.FULL_BRIGHT, 0.0F, 0.0F, 0.0F);
-        } else {
-            boolean isNether = entity.level().dimension() == Level.NETHER;
-            VoxelMeshSubmitter.submit(mesh, worldPose.last(), clothVc, packedLight, false, isNether,
-                    0.0F, 0.0F, 0.0F);
-        }
+        camAligned.last().pose().m30(barPos.x).m31(barPos.y).m32(barPos.z);
+        boolean isNether = entity.level().dimension() == Level.NETHER;
+        CubicRenderer.drawWithPose(
+                frame, camAligned, packedLight, bufferSource, VoxelSwayClientRuntime.renderOptions(isNether));
         ci.cancel();
     }
 }

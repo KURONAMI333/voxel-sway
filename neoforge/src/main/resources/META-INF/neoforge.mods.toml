@@ -31,9 +31,9 @@ ${mod_description}
     side="CLIENT"
 
 [[dependencies.${mod_id}]]
-    modId="revox"
+    modId="cubic"
     type="required"
-    versionRange="[0.1.0,)"
+    versionRange="[1.0.0,2.0.0)"
     ordering="AFTER"
     side="CLIENT"
 

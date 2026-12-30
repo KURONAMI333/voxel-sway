@@ -7,8 +7,14 @@ neoForge {
     neoFormVersion = neo_form_version
 }
 
+repositories {
+    maven {
+        url = uri(rootProject.file('../../mod-210-cubic/maven'))
+    }
+}
+
 dependencies {
-    compileOnly files(rootProject.file("../../mod-208-revox/mc-26.3/neoforge/build/libs/revox-${revox_version}+neoforge-${minecraft_version}.jar"))
+    compileOnly "com.kuronami.cubic:cubic-neoforge-26.3:${cubic_version}"
     compileOnly 'org.spongepowered:mixin:0.8.5'
     compileOnly 'io.github.llamalad7:mixinextras-common:0.3.5'
     annotationProcessor 'io.github.llamalad7:mixinextras-common:0.3.5'

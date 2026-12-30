@@ -1,11 +1,12 @@
 package com.kuronami.voxelsway.client;
 
-import com.kuronami.revox.api.WindFieldAccess;
-import com.kuronami.revox.core.mesh.BakedVoxelMesh;
-import com.kuronami.revox.core.sim.SimInput;
-import com.kuronami.revox.impl.client.IrisCompat;
-import com.kuronami.revox.impl.client.ReVoxEngine;
-import com.kuronami.revox.impl.client.VoxelMeshSubmitter;
+import com.kuronami.cubic.api.rig.GridBaker;
+import com.kuronami.cubic.api.voxel.VoxelFrame;
+import com.kuronami.cubic.api.wind.WindSampler;
+import com.kuronami.cubic.api.wind.WorldWind;
+import com.kuronami.cubic.client.v1.CubicRenderer;
+import com.kuronami.cubic.client.v1.RenderOptions;
+import com.kuronami.cubic.client.v1.ShaderCompat;
 import com.kuronami.voxelsway.client.banner.BannerColorCache;
 import com.kuronami.voxelsway.client.banner.VoxBannerRegistry;
 import com.kuronami.voxelsway.client.banner.VoxCaptainBannerService;
@@ -26,7 +27,6 @@ import com.mojang.blaze3d.vertex.VertexConsumer;
 import com.mojang.math.Axis;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
-import net.minecraft.client.renderer.LightTexture;
 import net.minecraft.client.renderer.MultiBufferSource;
 import net.minecraft.client.renderer.RenderType;
 import net.minecraft.core.BlockPos;
@@ -39,12 +39,15 @@ import org.joml.Vector3f;
 
 /**
  * Client-side simulation entrypoint. Physics runs only from {@link #onClientTick(Minecraft)};
- * renderers and mixins only read baked meshes produced here.
+ * renderers and mixins only read immutable {@link VoxelFrame} meshes produced here.
  */
 public final class VoxelSwayClientRuntime {
 
     public static final double INV_SQRT2 = 0.7071067811865476;
     private static final Quaternionf ROT_Y_45 = Axis.YP.rotationDegrees(45.0f);
+
+    /** Single main-thread baker shared across all tick-driven voxel services. */
+    public static final GridBaker SHARED_BAKER = new GridBaker();
 
     private static final float[] WIND_SCRATCH = new float[3];
     private static final WorldPassBatch WORLD_BATCH = new WorldPassBatch();
@@ -53,6 +56,7 @@ public final class VoxelSwayClientRuntime {
     private static final Matrix3f LAST_CAMERA_NORMAL = new Matrix3f();
     private static volatile boolean hasCameraPose;
     private static double simTimeSec;
+    private static double simAccumSec;
     private static long simTick;
     private static ClientLevel lastLevel;
     private static volatile int lastMainQuads;
@@ -60,10 +64,9 @@ public final class VoxelSwayClientRuntime {
     private static volatile int lastBudgetDrops;
 
     /**
-     * Reusable per-frame world render batch shared across all 5 world-space voxel services so
-     * {@code RenderType.entitySolid(WHITE_16X16)} is flushed exactly once per render pass, with
-     * midpoint+radius behind-camera culling, per-service reserved quad budgets, and 45-deg Y
-     * rotation support so greedy-meshed {@code +} cross plants match vanilla {@code X} silhouettes.
+     * Reusable per-frame world render batch shared across world-space voxel services so
+     * {@code RenderType.entitySolid(CubicRenderer.WHITE_TEXTURE)} is flushed once per render pass,
+     * with midpoint+radius behind-camera culling, per-service quad budgets, and 45-deg Y rotation.
      */
     public static final class WorldPassBatch {
         public PoseStack poseStack;
@@ -74,6 +77,7 @@ public final class VoxelSwayClientRuntime {
         public Vec3 camPos;
         public boolean shadowPass;
         public boolean isNether;
+        public RenderOptions renderOptions;
         private VertexConsumer vc;
         private float lookX;
         private float lookY;
@@ -87,7 +91,7 @@ public final class VoxelSwayClientRuntime {
         void begin(PoseStack poseStack, MultiBufferSource bufferSource, RenderType rt,
                    ClientLevel level, Vec3 camPos,
                    float lookX, float lookY, float lookZ, boolean cullBehind,
-                   boolean shadowPass, boolean isNether) {
+                   boolean shadowPass, boolean isNether, RenderOptions renderOptions) {
             this.poseStack = poseStack;
             this.pose = poseStack.last();
             this.bufferSource = bufferSource;
@@ -100,6 +104,7 @@ public final class VoxelSwayClientRuntime {
             this.cullBehind = cullBehind;
             this.shadowPass = shadowPass;
             this.isNether = isNether;
+            this.renderOptions = renderOptions;
             this.vc = null;
             this.totalQuadsSubmitted = 0;
             this.serviceQuadsSubmitted = 0;
@@ -141,26 +146,28 @@ public final class VoxelSwayClientRuntime {
             return true;
         }
 
-        public void submit(BakedVoxelMesh mesh, int packedLight, float offX, float offY, float offZ) {
-            submitInternal(mesh, packedLight, offX, offY, offZ, false, false);
+        public void submit(VoxelFrame frame, int packedLight, float offX, float offY, float offZ) {
+            submitInternal(frame, packedLight, offX, offY, offZ, false, false);
         }
 
-        public void submitRotated45(BakedVoxelMesh mesh, int packedLight, float offX, float offY, float offZ) {
-            submitInternal(mesh, packedLight, offX, offY, offZ, true, false);
+        public void submitRotated45(VoxelFrame frame, int packedLight, float offX, float offY, float offZ) {
+            submitInternal(frame, packedLight, offX, offY, offZ, true, false);
         }
 
-        public void submitForce(BakedVoxelMesh mesh, int packedLight, float offX, float offY, float offZ,
+        public void submitForce(VoxelFrame frame, int packedLight, float offX, float offY, float offZ,
                                 boolean rotate45) {
-            submitInternal(mesh, packedLight, offX, offY, offZ, rotate45, true);
+            submitInternal(frame, packedLight, offX, offY, offZ, rotate45, true);
         }
 
-        private void submitInternal(BakedVoxelMesh mesh, int packedLight,
+        private void submitInternal(VoxelFrame frame, int packedLight,
                                     float offX, float offY, float offZ,
                                     boolean rotate45, boolean bypassBudget) {
-            if (mesh == null) {
+            if (frame == null) {
                 return;
             }
-            int qc = mesh.quadCount();
+            int qc = shadowPass
+                    ? (frame.hasShadow() ? frame.totalShadowQuadCount() : frame.totalQuadCount())
+                    : frame.totalQuadCount();
             if (qc <= 0) {
                 return;
             }
@@ -171,24 +178,23 @@ public final class VoxelSwayClientRuntime {
             if (vc == null) {
                 vc = bufferSource.getBuffer(renderType);
             }
-            if (rotate45) {
-                poseStack.pushPose();
-                poseStack.translate(offX + 0.5f, offY, offZ + 0.5f);
-                poseStack.mulPose(ROT_Y_45);
-                poseStack.translate(-0.5f, 0.0f, -0.5f);
-                PoseStack.Pose rotPose = poseStack.last();
-                if (shadowPass) {
-                    VoxelMeshSubmitter.submitShadow(mesh, rotPose, vc, LightTexture.FULL_BRIGHT, 0.0f, 0.0f, 0.0f);
+            poseStack.pushPose();
+            try {
+                if (rotate45) {
+                    poseStack.translate(offX + 0.5f, offY, offZ + 0.5f);
+                    poseStack.mulPose(ROT_Y_45);
+                    poseStack.translate(-0.5f, 0.0f, -0.5f);
                 } else {
-                    VoxelMeshSubmitter.submit(mesh, rotPose, vc, packedLight, false, isNether, 0.0f, 0.0f, 0.0f);
+                    poseStack.translate(offX, offY, offZ);
                 }
+                PoseStack.Pose shiftedPose = poseStack.last();
+                if (shadowPass) {
+                    CubicRenderer.emitShadowToConsumer(frame, shiftedPose, vc, renderOptions);
+                } else {
+                    CubicRenderer.emitToConsumer(frame, shiftedPose, vc, packedLight, renderOptions);
+                }
+            } finally {
                 poseStack.popPose();
-            } else {
-                if (shadowPass) {
-                    VoxelMeshSubmitter.submitShadow(mesh, pose, vc, LightTexture.FULL_BRIGHT, offX, offY, offZ);
-                } else {
-                    VoxelMeshSubmitter.submit(mesh, pose, vc, packedLight, false, isNether, offX, offY, offZ);
-                }
             }
             serviceQuadsSubmitted += qc;
             totalQuadsSubmitted += qc;
@@ -209,6 +215,7 @@ public final class VoxelSwayClientRuntime {
             this.pose = null;
             this.bufferSource = null;
             this.level = null;
+            this.renderOptions = null;
         }
     }
 
@@ -216,7 +223,7 @@ public final class VoxelSwayClientRuntime {
     }
 
     public static void captureCameraPose(PoseStack poseStack) {
-        if (!IrisCompat.isRenderingShadowPass() && poseStack != null) {
+        if (!ShaderCompat.isShadowPass() && poseStack != null) {
             LAST_CAMERA_POSE.set(poseStack.last().pose());
             LAST_CAMERA_NORMAL.set(poseStack.last().normal());
             hasCameraPose = true;
@@ -231,6 +238,13 @@ public final class VoxelSwayClientRuntime {
         ps.last().pose().set(LAST_CAMERA_POSE);
         ps.last().normal().set(LAST_CAMERA_NORMAL);
         return ps;
+    }
+
+    public static RenderOptions renderOptions(boolean isNether) {
+        return RenderOptions.builder()
+                .isNether(isNether)
+                .vanillaDirectionalShade(VoxelSwayConfigState.vanillaShadeMode() == 1)
+                .build();
     }
 
     public static int lastMainQuads() {
@@ -261,19 +275,36 @@ public final class VoxelSwayClientRuntime {
         if (mc.isPaused()) {
             return;
         }
-        simTimeSec += 0.05;
-        simTick++;
         DynamicBlockRegistry.tickRetiring();
-        VoxBannerRegistry.tick(mc, level, simTimeSec, 0.05, simTick);
-        VoxCaptainBannerService.tick(mc, level, simTimeSec, 0.05, simTick);
-        VoxLeashSupport.tick(mc, level, simTimeSec, 0.05, simTick);
-        VoxFishingService.tick(mc, level, simTimeSec, 0.05, simTick);
-        VoxPendulumService.tick(mc, level, simTimeSec, 0.05, simTick);
-        VoxCapeService.tick(mc, level, simTimeSec, 0.05, simTick);
-        VoxHangingPlantService.tick(mc, level, simTimeSec, 0.05, simTick);
-        VoxUnderwaterPlantService.tick(mc, level, simTimeSec, 0.05, simTick);
-        VoxCobwebService.tick(mc, level, simTimeSec, 0.05, simTick);
-        VoxFoliagePartingService.tick(mc, level, simTimeSec, 0.05, simTick);
+        int hz = VoxelSwayConfigState.simHz();
+        if (hz == 20) {
+            simAccumSec = 0.0;
+            simTimeSec += 0.05;
+            simTick++;
+            stepServices(mc, level, 0.05);
+            return;
+        }
+        double stepDt = 1.0 / hz;
+        simAccumSec = Math.min(simAccumSec + 0.05, 0.05 + stepDt);
+        while (simAccumSec + 1.0e-9 >= stepDt) {
+            simAccumSec -= stepDt;
+            simTimeSec += stepDt;
+            simTick++;
+            stepServices(mc, level, stepDt);
+        }
+    }
+
+    private static void stepServices(Minecraft mc, ClientLevel level, double dt) {
+        VoxBannerRegistry.tick(mc, level, simTimeSec, dt, simTick);
+        VoxCaptainBannerService.tick(mc, level, simTimeSec, dt, simTick);
+        VoxLeashSupport.tick(mc, level, simTimeSec, dt, simTick);
+        VoxFishingService.tick(mc, level, simTimeSec, dt, simTick);
+        VoxPendulumService.tick(mc, level, simTimeSec, dt, simTick);
+        VoxCapeService.tick(mc, level, simTimeSec, dt, simTick);
+        VoxHangingPlantService.tick(mc, level, simTimeSec, dt, simTick);
+        VoxUnderwaterPlantService.tick(mc, level, simTimeSec, dt, simTick);
+        VoxCobwebService.tick(mc, level, simTimeSec, dt, simTick);
+        VoxFoliagePartingService.tick(mc, level, simTimeSec, dt, simTick);
     }
 
     /**
@@ -363,9 +394,10 @@ public final class VoxelSwayClientRuntime {
         if (levelPoseStack == null || bufferSource == null || level == null || camPos == null) {
             return;
         }
-        RenderType rt = RenderType.entitySolid(VoxelMeshSubmitter.WHITE_16X16);
-        boolean shadowPass = IrisCompat.isRenderingShadowPass();
+        RenderType rt = RenderType.entitySolid(CubicRenderer.WHITE_TEXTURE);
+        boolean shadowPass = ShaderCompat.isShadowPass();
         boolean isNether = level.dimension() == Level.NETHER;
+        RenderOptions opts = renderOptions(isNether);
 
         float lookX = 0.0f;
         float lookY = 0.0f;
@@ -384,7 +416,7 @@ public final class VoxelSwayClientRuntime {
 
         WorldPassBatch batch = WORLD_BATCH;
         batch.begin(levelPoseStack, bufferSource, rt, level, camPos,
-                lookX, lookY, lookZ, cullBehind, shadowPass, isNether);
+                lookX, lookY, lookZ, cullBehind, shadowPass, isNether, opts);
 
         batch.beginService(Integer.MAX_VALUE, 10_000);
         VoxPendulumService.render(batch);
@@ -420,6 +452,7 @@ public final class VoxelSwayClientRuntime {
 
     private static void clearAll() {
         hasCameraPose = false;
+        SHARED_BAKER.trimPool();
         DynamicBlockRegistry.clearRetiring();
         VoxBannerRegistry.clear();
         VoxCaptainBannerService.clear();
@@ -431,6 +464,7 @@ public final class VoxelSwayClientRuntime {
         VoxUnderwaterPlantService.clear();
         VoxCobwebService.clear();
         VoxFoliagePartingService.clear();
+        simAccumSec = 0.0;
     }
 
     public static double simTimeSec() {
@@ -451,31 +485,14 @@ public final class VoxelSwayClientRuntime {
         return base + (1.15f - base) * smooth;
     }
 
-    public static void fillEnvironment(ClientLevel level, double x, double y, double z, double timeSec,
-                                       SimInput in) {
-        int dim = dimensionKind(level);
-        float sky = skyLight01(level, BlockPos.containing(x, y, z));
-        float rain = level.getRainLevel(1.0f);
-        float thunder = level.getThunderLevel(1.0f);
-        float[] wind = sampleWind(level, x, y, z, timeSec, sky, rain, thunder, dim);
-        in.setWind(wind[0], wind[1], wind[2]);
-        in.dimensionKind = dim;
-        in.skyLight01 = sky;
-        in.rain = rain;
-        in.thunder = thunder;
-    }
-
     public static float[] sampleWind(ClientLevel level, double x, double y, double z, double timeSec,
                                      float skyLight01, float rain, float thunder, int dim) {
-        WindFieldAccess field = ReVoxEngine.windField();
         float[] out = WIND_SCRATCH;
-        if (field == null) {
-            out[0] = 0.0f;
-            out[1] = 0.0f;
-            out[2] = 0.0f;
-            return out;
-        }
-        field.sampleWind(x, y, z, timeSec, skyLight01, rain, thunder, dim, out);
+        WorldWind.DEFAULT.sampleInto(x, y, z, timeSec, skyLight01, rain, thunder, dim, out);
+        float strength = VoxelSwayConfigState.windStrength();
+        out[0] *= strength;
+        out[1] *= strength;
+        out[2] *= strength;
         return out;
     }
 
@@ -488,12 +505,12 @@ public final class VoxelSwayClientRuntime {
 
     public static int dimensionKind(ClientLevel level) {
         if (level.dimension() == Level.NETHER) {
-            return WindFieldAccess.DIM_NETHER;
+            return WindSampler.DIM_NETHER;
         }
         if (level.dimension() == Level.END) {
-            return WindFieldAccess.DIM_END;
+            return WindSampler.DIM_END;
         }
-        return WindFieldAccess.DIM_OVERWORLD;
+        return WindSampler.DIM_OVERWORLD;
     }
 
     public static boolean isIndoorWindless(ClientLevel level, BlockPos pos) {
@@ -503,7 +520,7 @@ public final class VoxelSwayClientRuntime {
                 && skyLight01(level, pos) <= (1.0f / 15.0f);
     }
 
-    private static float skyLight01(ClientLevel level, BlockPos pos) {
+    public static float skyLight01(ClientLevel level, BlockPos pos) {
         try {
             int sky = level.getBrightness(net.minecraft.world.level.LightLayer.SKY, pos);
             return Math.max(0.0f, Math.min(1.0f, sky / 15.0f));
@@ -514,63 +531,15 @@ public final class VoxelSwayClientRuntime {
 
     // ---------- banner delegates ----------
 
-    public static BakedVoxelMesh getReadyBannerMesh(BlockPos pos) {
-        return VoxBannerRegistry.getReadyBannerMesh(pos);
+    public static VoxelFrame getReadyBannerFrame(BlockPos pos) {
+        return VoxBannerRegistry.getReadyBannerFrame(pos);
     }
 
-    public static BakedVoxelMesh getReadyBannerShadowMesh(BlockPos pos) {
-        return VoxBannerRegistry.getReadyBannerShadowMesh(pos);
+    public static VoxelFrame getReadyBannerShadowFrame(BlockPos pos) {
+        return VoxBannerRegistry.getReadyBannerShadowFrame(pos);
     }
 
     public static void registerSeenBanner(BlockPos pos) {
         VoxBannerRegistry.registerSeenBanner(pos);
-    }
-
-    // ---------- world-space batch submit helpers ----------
-
-    public static void submitWorldMesh(BakedVoxelMesh mesh, PoseStack.Pose pose, MultiBufferSource bufferSource,
-                                       int packedLight, boolean nether) {
-        submitAnchoredMesh(mesh, pose, bufferSource, packedLight, nether, 0.0, 0.0, 0.0);
-    }
-
-    public static void submitWorldShadow(BakedVoxelMesh shadowMesh, PoseStack.Pose pose,
-                                         MultiBufferSource bufferSource, int packedLight) {
-        submitAnchoredShadow(shadowMesh, pose, bufferSource, packedLight, 0.0, 0.0, 0.0);
-    }
-
-    public static void submitAnchoredMesh(BakedVoxelMesh mesh, PoseStack.Pose pose, MultiBufferSource bufferSource,
-                                          int packedLight, boolean nether,
-                                          double anchorX, double anchorY, double anchorZ) {
-        if (mesh == null || mesh.quadCount() <= 0 || bufferSource == null) {
-            return;
-        }
-        Minecraft mc = Minecraft.getInstance();
-        if (mc == null || mc.player == null) {
-            return;
-        }
-        Vec3 camPos = mc.gameRenderer.getMainCamera().getPosition();
-        float offX = (float) (anchorX - camPos.x);
-        float offY = (float) (anchorY - camPos.y);
-        float offZ = (float) (anchorZ - camPos.z);
-        VertexConsumer vc = bufferSource.getBuffer(RenderType.entitySolid(VoxelMeshSubmitter.WHITE_16X16));
-        VoxelMeshSubmitter.submit(mesh, pose, vc, packedLight, false, nether, offX, offY, offZ);
-    }
-
-    public static void submitAnchoredShadow(BakedVoxelMesh shadowMesh, PoseStack.Pose pose,
-                                            MultiBufferSource bufferSource, int packedLight,
-                                            double anchorX, double anchorY, double anchorZ) {
-        if (shadowMesh == null || shadowMesh.quadCount() <= 0 || bufferSource == null) {
-            return;
-        }
-        Minecraft mc = Minecraft.getInstance();
-        if (mc == null || mc.player == null) {
-            return;
-        }
-        Vec3 camPos = mc.gameRenderer.getMainCamera().getPosition();
-        float offX = (float) (anchorX - camPos.x);
-        float offY = (float) (anchorY - camPos.y);
-        float offZ = (float) (anchorZ - camPos.z);
-        VertexConsumer vc = bufferSource.getBuffer(RenderType.entitySolid(VoxelMeshSubmitter.WHITE_16X16));
-        VoxelMeshSubmitter.submitShadow(shadowMesh, pose, vc, LightTexture.FULL_BRIGHT, offX, offY, offZ);
     }
 }

@@ -32,5 +32,19 @@
   "voxel_sway.configuration.blockBlacklist.tooltip": "IDs de blocos excluídos das camadas 3D voxel e do balanço dinâmico ('modid:block_name' ou curinga 'modid:*').",
   "voxel_sway.toggle.auto": "Automático",
   "voxel_sway.toggle.force_on": "Forçar Ligado",
-  "voxel_sway.toggle.off": "Desligado"
+  "voxel_sway.toggle.off": "Desligado",
+  "voxel_sway.configuration.qualityPreset": "Predefinição de Qualidade",
+  "voxel_sway.configuration.qualityPreset.tooltip": "Controla os limites ativos de simulação e as distâncias de LOD do Voxel Sway (Desligado / Baixo / Padrão / Alto).",
+  "voxel_sway.configuration.simHz": "Taxa de Simulação (Hz)",
+  "voxel_sway.configuration.simHz.tooltip": "Taxa de atualização por segundo para física e voxelização (12-60, padrão 20).",
+  "voxel_sway.configuration.windStrength": "Força do Vento",
+  "voxel_sway.configuration.windStrength.tooltip": "Multiplicador global da força do vento no Voxel Sway (0.0-2.5, padrão 1.0).",
+  "voxel_sway.configuration.playerPush": "Empurrão de Entidades e Jogadores",
+  "voxel_sway.configuration.playerPush.tooltip": "Permite que jogadores e entidades próximos empurrem e agitem tecidos voxelizados e objetos pendurados.",
+  "voxel_sway.configuration.vanillaShadeMode": "Modo de Sombreamento Vanilla",
+  "voxel_sway.configuration.vanillaShadeMode.tooltip": "Com shaders desativados: 1 = sombreamento direcional de face estilo bloco (igual à lã), 0 = normais reais para fora.",
+  "voxel_sway.quality.off": "Desligado",
+  "voxel_sway.quality.low": "Baixo",
+  "voxel_sway.quality.standard": "Padrão",
+  "voxel_sway.quality.high": "Alto"
 }

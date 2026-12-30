@@ -32,5 +32,19 @@
   "voxel_sway.configuration.blockBlacklist.tooltip": "Block-IDs, die von 3D-Voxel-Schalen und dynamischem Schwingen ausgeschlossen sind ('modid:block_name' oder Platzhalter 'modid:*').",
   "voxel_sway.toggle.auto": "Automatisch",
   "voxel_sway.toggle.force_on": "Erzwungen Ein",
-  "voxel_sway.toggle.off": "Aus"
+  "voxel_sway.toggle.off": "Aus",
+  "voxel_sway.configuration.qualityPreset": "Qualitätsvorgabe",
+  "voxel_sway.configuration.qualityPreset.tooltip": "Steuert aktive Simulationsbudgets und LOD-Distanzen für Voxel Sway (Aus / Niedrig / Standard / Hoch).",
+  "voxel_sway.configuration.simHz": "Simulationsrate (Hz)",
+  "voxel_sway.configuration.simHz.tooltip": "Aktualisierungsrate pro Sekunde für Physik und Re-Voxelisierung (12–60, Standard 20).",
+  "voxel_sway.configuration.windStrength": "Windstärke",
+  "voxel_sway.configuration.windStrength.tooltip": "Globaler Multiplikator für die Windstärke in Voxel Sway (0.0–2.5, Standard 1.0).",
+  "voxel_sway.configuration.playerPush": "Objekt- & Spielerschub",
+  "voxel_sway.configuration.playerPush.tooltip": "Erlaubt nahen Spielern und Kreaturen, voxelisierte Stoffe und hängende Objekte anzustoßen.",
+  "voxel_sway.configuration.vanillaShadeMode": "Vanilla-Schattierungsmodus",
+  "voxel_sway.configuration.vanillaShadeMode.tooltip": "Ohne Shader: 1 = blockartige Flächenschattierung (wie Wolle), 0 = echte Außennormalen.",
+  "voxel_sway.quality.off": "Aus",
+  "voxel_sway.quality.low": "Niedrig",
+  "voxel_sway.quality.standard": "Standard",
+  "voxel_sway.quality.high": "Hoch"
 }

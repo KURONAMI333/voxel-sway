@@ -32,5 +32,19 @@
   "voxel_sway.configuration.blockBlacklist.tooltip": "排除在 3D 体素化与动态摆动之外的方块 ID 列表（支持精确 'modid:block_name' 与通配符 'modid:*'）。",
   "voxel_sway.toggle.auto": "自动",
   "voxel_sway.toggle.force_on": "强制开启",
-  "voxel_sway.toggle.off": "关闭"
+  "voxel_sway.toggle.off": "关闭",
+  "voxel_sway.configuration.qualityPreset": "画质预设",
+  "voxel_sway.configuration.qualityPreset.tooltip": "控制 Voxel Sway 的模拟数量上限与 LOD 距离（关闭 / 低 / 标准 / 高）。",
+  "voxel_sway.configuration.simHz": "模拟频率 (Hz)",
+  "voxel_sway.configuration.simHz.tooltip": "每秒物理模拟与重新体素化的更新频率（12–60，默认 20）。",
+  "voxel_sway.configuration.windStrength": "风力强度",
+  "voxel_sway.configuration.windStrength.tooltip": "Voxel Sway 全局风力强度倍率（0.0–2.5，默认 1.0）。",
+  "voxel_sway.configuration.playerPush": "实体与玩家推动",
+  "voxel_sway.configuration.playerPush.tooltip": "允许附近的玩家和实体推动并扰动体素化的布料与悬挂物体。",
+  "voxel_sway.configuration.vanillaShadeMode": "原版着色模式",
+  "voxel_sway.configuration.vanillaShadeMode.tooltip": "未启用光影时：1 = 方块式朝向面着色（与羊毛一致），0 = 真实外向法线着色。",
+  "voxel_sway.quality.off": "关闭",
+  "voxel_sway.quality.low": "低",
+  "voxel_sway.quality.standard": "标准",
+  "voxel_sway.quality.high": "高"
 }

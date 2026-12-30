@@ -1,7 +1,7 @@
 package com.kuronami.voxelsway.client.fishing;
 
-import com.kuronami.revox.impl.client.IrisCompat;
-import com.kuronami.revox.impl.client.VoxelMeshSubmitter;
+import com.kuronami.cubic.client.v1.CubicRenderer;
+import com.kuronami.cubic.client.v1.ShaderCompat;
 import com.kuronami.voxelsway.client.config.VoxelSwayConfigState;
 import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.blaze3d.vertex.VertexConsumer;
@@ -32,7 +32,7 @@ public final class VoxFishingHookRenderer extends FishingHookRenderer {
     private static final Identifier TEXTURE_LOCATION =
             Identifier.withDefaultNamespace("textures/entity/fishing_hook.png");
     private static final RenderType RENDER_TYPE = RenderTypes.entityCutout(TEXTURE_LOCATION);
-    private static final RenderType LINE_RENDER_TYPE = RenderTypes.entitySolid(VoxelMeshSubmitter.WHITE_16X16);
+    private static final RenderType LINE_RENDER_TYPE = RenderTypes.entitySolid(CubicRenderer.WHITE_TEXTURE);
     private static final float HALF_WIDTH = 0.0040f;
     private static final float MIN_HALF_WIDTH = 0.0010f;
     private static final float SEG_OVERLAP = 0.002f;
@@ -108,7 +108,7 @@ public final class VoxFishingHookRenderer extends FishingHookRenderer {
         poseStack.popPose();
         poseStack.popPose();
 
-        boolean shadowPass = IrisCompat.isRenderingShadowPass();
+        boolean shadowPass = ShaderCompat.isShadowPass();
         Vec3 anchor = voxState.bobberAnchor;
         Vec3 hand = voxState.handPos;
         int lastIdx = (VoxFishingService.NODE_COUNT - 1) * 3;

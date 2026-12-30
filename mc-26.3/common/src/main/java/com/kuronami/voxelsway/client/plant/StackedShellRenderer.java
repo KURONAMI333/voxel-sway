@@ -1,16 +1,21 @@
 package com.kuronami.voxelsway.client.plant;
 
+import com.kuronami.cubic.client.v1.ShaderCompat;
 import com.kuronami.voxelsway.VoxelSwayConstants;
 import com.kuronami.voxelsway.client.config.VoxelSwayConfigState;
 import com.kuronami.voxelsway.client.model.StaticVoxelShellBuilder;
 import com.kuronami.voxelsway.client.model.StaticVoxelShellBuilder.ShellPlate;
 import com.mojang.blaze3d.vertex.DefaultVertexFormat;
 import com.mojang.blaze3d.vertex.PoseStack;
+import com.mojang.blaze3d.vertex.VertexConsumer;
 import com.mojang.renderpearl.api.pipeline.ColorTargetState;
 import com.mojang.renderpearl.api.pipeline.DepthStencilState;
 import com.mojang.renderpearl.api.pipeline.PrimitiveTopology;
 import com.mojang.renderpearl.api.pipeline.RenderPipeline;
+import java.lang.reflect.InvocationTargetException;
+import java.lang.reflect.Method;
 import java.util.Arrays;
+import java.util.concurrent.atomic.AtomicBoolean;
 import net.minecraft.client.renderer.BindGroupLayouts;
 import net.minecraft.client.renderer.SubmitNodeCollector;
 import net.minecraft.client.renderer.rendertype.RenderSetup;
@@ -33,8 +38,8 @@ public final class StackedShellRenderer {
     private static final int COBWEB_U_BANDS = 4;
     private static final int COBWEB_V_BANDS = 8;
 
-    private static final int[] BAND_QX = new int[BANDS];
-    private static final int[] BAND_QZ = new int[BANDS];
+    private static final AtomicBoolean IRIS_REGISTER_ATTEMPTED = new AtomicBoolean(false);
+    private static volatile boolean irisPipelineAssigned;
 
     private static final RenderPipeline SHELL_PIPELINE = RenderPipeline.builder()
             .withLocation(VoxelSwayConstants.id("pipeline/voxel_sway_shell_cutout"))
@@ -78,15 +83,94 @@ public final class StackedShellRenderer {
         if (renderType != null) {
             shellRenderType = renderType;
         }
+        registerIrisPipelineIfPresent();
+    }
+
+    /**
+     * Registers {@link #SHELL_PIPELINE} once with Iris ({@code IrisApi.assignPipeline} and, when
+     * available, {@code assignPipelineShadow}) via reflection so custom stacked-shell draws are
+     * mapped under Iris shaderpacks instead of being skipped. Safe no-op when Iris is absent.
+     */
+    @SuppressWarnings({"unchecked", "rawtypes"})
+    public static void registerIrisPipelineIfPresent() {
+        if (!IRIS_REGISTER_ATTEMPTED.compareAndSet(false, true)) {
+            return;
+        }
+        try {
+            Class<?> irisApiClass = Class.forName("net.irisshaders.iris.api.v0.IrisApi");
+            Object api = irisApiClass.getMethod("getInstance").invoke(null);
+            if (api == null) {
+                return;
+            }
+            Class<?> programClass = Class.forName("net.irisshaders.iris.api.v0.IrisProgram");
+            Object entitiesProgram = Enum.valueOf((Class<? extends Enum>) programClass, "ENTITIES");
+            Method assignPipeline = irisApiClass.getMethod("assignPipeline", RenderPipeline.class, programClass);
+            try {
+                assignPipeline.invoke(api, SHELL_PIPELINE, entitiesProgram);
+                irisPipelineAssigned = true;
+            } catch (InvocationTargetException ite) {
+                Throwable cause = ite.getCause();
+                if (cause instanceof IllegalStateException) {
+                    irisPipelineAssigned = true;
+                    VoxelSwayConstants.LOGGER.debug(
+                            "Iris SHELL_PIPELINE already registered: {}", cause.getMessage());
+                } else {
+                    VoxelSwayConstants.LOGGER.warn(
+                            "Failed to assign Iris pipeline for SHELL_PIPELINE; falling back to entityCutout under shaders: {}",
+                            cause != null ? cause.toString() : ite.toString());
+                    return;
+                }
+            }
+
+            try {
+                Class<?> shadowProgramClass = Class.forName("net.irisshaders.iris.api.v0.IrisShadowProgram");
+                Object shadowEntities = Enum.valueOf((Class<? extends Enum>) shadowProgramClass, "SHADOW_ENTITIES");
+                Method assignShadow = irisApiClass.getMethod(
+                        "assignPipelineShadow", RenderPipeline.class, shadowProgramClass);
+                assignShadow.invoke(api, SHELL_PIPELINE, shadowEntities);
+            } catch (InvocationTargetException ite) {
+                Throwable cause = ite.getCause();
+                if (cause instanceof IllegalStateException) {
+                    VoxelSwayConstants.LOGGER.debug(
+                            "Iris shadow pipeline already registered for SHELL_PIPELINE: {}", cause.getMessage());
+                } else {
+                    VoxelSwayConstants.LOGGER.warn(
+                            "Failed to assign Iris shadow pipeline for SHELL_PIPELINE (main pipeline remains assigned): {}",
+                            cause != null ? cause.toString() : ite.toString());
+                }
+            } catch (ClassNotFoundException | NoSuchMethodException | IllegalArgumentException ex) {
+                VoxelSwayConstants.LOGGER.debug(
+                        "Iris shadow pipeline API unavailable on this Iris version (main pipeline remains assigned): {}",
+                        ex.toString());
+            } catch (Throwable t) {
+                VoxelSwayConstants.LOGGER.warn(
+                        "Unexpected error registering Iris shadow pipeline for SHELL_PIPELINE (main pipeline remains assigned): {}",
+                        t.toString());
+            }
+        } catch (ClassNotFoundException ignored) {
+            irisPipelineAssigned = false;
+        } catch (Throwable t) {
+            irisPipelineAssigned = false;
+            VoxelSwayConstants.LOGGER.warn(
+                    "Failed to register SHELL_PIPELINE with IrisApi; falling back to entityCutout under shaders: {}",
+                    t.toString());
+        }
+    }
+
+    public static boolean isIrisPipelineAssigned() {
+        return irisPipelineAssigned;
     }
 
     private static RenderType resolvedRenderType() {
+        if (ShaderCompat.isShaderPackInUse() && !irisPipelineAssigned) {
+            return RenderTypes.entityCutout(TextureAtlas.LOCATION_BLOCKS);
+        }
         RenderType rt = shellRenderType;
         return rt != null ? rt : RenderTypes.entityCutout(TextureAtlas.LOCATION_BLOCKS);
     }
 
     /**
-     * Reusable per-frame batch that accumulates triangle vertices for all stacked-shell plant draws
+     * Reusable per-frame batch that accumulates quad vertices for all stacked-shell plant draws
      * and submits a single immutable snapshot per frame to {@link SubmitNodeCollector#submitCustomGeometry}.
      */
     public static final class ShellBatch {
@@ -96,6 +180,9 @@ public final class StackedShellRenderer {
         public boolean isNether;
         public boolean static3dActive;
         public int quadsSubmitted;
+
+        final int[] bandQx = new int[BANDS];
+        final int[] bandQz = new int[BANDS];
 
         private float[] posUv = new float[1024 * 5];
         private int[] colorLight = new int[1024 * 2];
@@ -135,26 +222,44 @@ public final class StackedShellRenderer {
                 final int count = vertexCount;
                 final float[] puv = Arrays.copyOf(posUv, count * 5);
                 final int[] cl = Arrays.copyOf(colorLight, count * 2);
-                collector.submitCustomGeometry(poseStack, resolvedRenderType(), (pose, vc) -> {
-                    for (int i = 0; i < count; i++) {
-                        int p = i * 5;
-                        int c = i * 2;
-                        int rgb = cl[c];
-                        int r = (rgb >>> 16) & 0xFF;
-                        int g = (rgb >>> 8) & 0xFF;
-                        int b = rgb & 0xFF;
-                        vc.addVertex(pose, puv[p], puv[p + 1], puv[p + 2])
-                                .setColor(r, g, b, 255)
-                                .setUv(puv[p + 3], puv[p + 4])
-                                .setOverlay(OverlayTexture.NO_OVERLAY)
-                                .setLight(cl[c + 1])
-                                .setNormal(pose, 0.0f, 1.0f, 0.0f);
+                final RenderType renderType = resolvedRenderType();
+                final boolean emitTriangles = renderType == shellRenderType;
+                collector.submitCustomGeometry(poseStack, renderType, (pose, vc) -> {
+                    if (emitTriangles) {
+                        for (int base = 0; base + 3 < count; base += 4) {
+                            emitBatchVertex(vc, pose, puv, cl, base);
+                            emitBatchVertex(vc, pose, puv, cl, base + 1);
+                            emitBatchVertex(vc, pose, puv, cl, base + 2);
+                            emitBatchVertex(vc, pose, puv, cl, base);
+                            emitBatchVertex(vc, pose, puv, cl, base + 2);
+                            emitBatchVertex(vc, pose, puv, cl, base + 3);
+                        }
+                    } else {
+                        for (int i = 0; i < count; i++) {
+                            emitBatchVertex(vc, pose, puv, cl, i);
+                        }
                     }
                 });
             }
             vertexCount = 0;
             poseStack = null;
             collector = null;
+        }
+
+        private static void emitBatchVertex(VertexConsumer vc, PoseStack.Pose pose,
+                                            float[] puv, int[] cl, int idx) {
+            int p = idx * 5;
+            int c = idx * 2;
+            int rgb = cl[c];
+            int r = (rgb >>> 16) & 0xFF;
+            int g = (rgb >>> 8) & 0xFF;
+            int b = rgb & 0xFF;
+            vc.addVertex(pose, puv[p], puv[p + 1], puv[p + 2])
+                    .setColor(r, g, b, 255)
+                    .setUv(puv[p + 3], puv[p + 4])
+                    .setOverlay(OverlayTexture.NO_OVERLAY)
+                    .setLight(cl[c + 1])
+                    .setNormal(pose, 0.0f, 1.0f, 0.0f);
         }
     }
 
@@ -200,8 +305,8 @@ public final class StackedShellRenderer {
         for (int b = 0; b < BANDS; b++) {
             double h = (b + 0.5) / BANDS;
             double bend = h * h;
-            BAND_QX[b] = (int) Math.round(tiltX * bend * 16.0);
-            BAND_QZ[b] = (int) Math.round(tiltZ * bend * 16.0);
+            batch.bandQx[b] = (int) Math.round(tiltX * bend * 16.0);
+            batch.bandQz[b] = (int) Math.round(tiltZ * bend * 16.0);
         }
 
         emitMergedVerticalBands(batch, plates, offX, offY, offZ, yScale, 0.0f,
@@ -236,8 +341,8 @@ public final class StackedShellRenderer {
             double hFromAnchor = ceilingHung ? (1.0 - yLocal) : yLocal;
             double s = Math.max(0.0, Math.min(1.0, (segIndex + hFromAnchor) / (double) len));
             double bend = 0.35 * s + 0.65 * s * s;
-            BAND_QX[b] = (int) Math.round(tipOffsetX * bend * 16.0);
-            BAND_QZ[b] = (int) Math.round(tipOffsetZ * bend * 16.0);
+            batch.bandQx[b] = (int) Math.round(tipOffsetX * bend * 16.0);
+            batch.bandQz[b] = (int) Math.round(tipOffsetZ * bend * 16.0);
         }
 
         emitMergedVerticalBands(batch, plates, anchorOffX, segBaseY, anchorOffZ, yCompression, 0.0f,
@@ -301,18 +406,18 @@ public final class StackedShellRenderer {
             ShellPlate pl = plates[p];
             if (!pl.verticalRect()) {
                 int refBand = pl.minY() > 0.5f ? (BANDS - 1) : (BANDS / 2);
-                float dx = BAND_QX[refBand] * VOXEL;
-                float dz = BAND_QZ[refBand] * VOXEL;
+                float dx = batch.bandQx[refBand] * VOXEL;
+                float dz = batch.bandQz[refBand] * VOXEL;
                 emitPlateBand(batch, pl, 0.0f, 1.0f, offX, offY, offZ, dx, dz, yScale,
                         yAnchorOffset, tintRgb, packedLight, outerOnly, useShell);
                 continue;
             }
             int runStart = 0;
             while (runStart < BANDS) {
-                int qx = BAND_QX[runStart];
-                int qz = BAND_QZ[runStart];
+                int qx = batch.bandQx[runStart];
+                int qz = batch.bandQz[runStart];
                 int runEnd = runStart + 1;
-                while (runEnd < BANDS && BAND_QX[runEnd] == qx && BAND_QZ[runEnd] == qz) {
+                while (runEnd < BANDS && batch.bandQx[runEnd] == qx && batch.bandQz[runEnd] == qz) {
                     runEnd++;
                 }
                 float s0 = runStart / (float) BANDS;
@@ -490,9 +595,6 @@ public final class StackedShellRenderer {
         batch.pushVertex(x0, y0, z0, u0, v0, packedRgb, packedLight);
         batch.pushVertex(x1, y1, z1, u1, v1, packedRgb, packedLight);
         batch.pushVertex(x2, y2, z2, u2, v2, packedRgb, packedLight);
-
-        batch.pushVertex(x0, y0, z0, u0, v0, packedRgb, packedLight);
-        batch.pushVertex(x2, y2, z2, u2, v2, packedRgb, packedLight);
         batch.pushVertex(x3, y3, z3, u3, v3, packedRgb, packedLight);
     }
 
@@ -504,9 +606,6 @@ public final class StackedShellRenderer {
                                      int packedRgb, int packedLight) {
         batch.pushVertex(x3, y3, z3, u3, v3, packedRgb, packedLight);
         batch.pushVertex(x2, y2, z2, u2, v2, packedRgb, packedLight);
-        batch.pushVertex(x1, y1, z1, u1, v1, packedRgb, packedLight);
-
-        batch.pushVertex(x3, y3, z3, u3, v3, packedRgb, packedLight);
         batch.pushVertex(x1, y1, z1, u1, v1, packedRgb, packedLight);
         batch.pushVertex(x0, y0, z0, u0, v0, packedRgb, packedLight);
     }

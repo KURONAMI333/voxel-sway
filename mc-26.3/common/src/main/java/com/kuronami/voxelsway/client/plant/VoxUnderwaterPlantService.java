@@ -1,8 +1,7 @@
 package com.kuronami.voxelsway.client.plant;
 
-import com.kuronami.revox.api.ReVoxQuality;
-import com.kuronami.revox.impl.client.ReVoxEngine;
 import com.kuronami.voxelsway.client.config.VoxelSwayConfigState;
+import com.kuronami.voxelsway.client.config.VoxelSwayQuality;
 import com.kuronami.voxelsway.client.model.StaticVoxelShellBuilder;
 import com.kuronami.voxelsway.client.plant.StackedShellRenderer.ShellBatch;
 import java.util.ArrayList;
@@ -196,8 +195,8 @@ public final class VoxUnderwaterPlantService {
             }
         }
 
-        ReVoxQuality quality = ReVoxEngine.qualityPreset();
-        if (quality == ReVoxQuality.OFF || !VoxelSwayConfigState.isUnderwaterPlantsActive()) {
+        VoxelSwayQuality quality = VoxelSwayConfigState.qualityPreset();
+        if (quality == VoxelSwayQuality.OFF || !VoxelSwayConfigState.isUnderwaterPlantsActive()) {
             if (!ENTRIES.isEmpty() || !DYNAMIC_BLOCKS.isEmpty()) {
                 clearWithDirtySections(mc);
             }
@@ -263,7 +262,7 @@ public final class VoxUnderwaterPlantService {
             DynamicBlockRegistry.markSectionsDirtyBatch(mc, DIRTY_SCRATCH);
         }
 
-        boolean entityPush = ReVoxEngine.playerPush();
+        boolean entityPush = VoxelSwayConfigState.playerPush();
         if (entityPush) {
             collectNearbyEntities(level, mc.player);
         }
@@ -342,7 +341,7 @@ public final class VoxUnderwaterPlantService {
         RETIRING.add(new RetiringPlant(e));
     }
 
-    private static int maxEntriesFor(ReVoxQuality quality) {
+    private static int maxEntriesFor(VoxelSwayQuality quality) {
         return switch (quality) {
             case LOW -> 24;
             case STANDARD -> 40;

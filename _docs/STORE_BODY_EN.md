@@ -1,25 +1,30 @@
-Vanilla banners, hanging lanterns, chains, leashes, fishing lines, and capes respond to live wind and gravity — re-voxelized every frame onto the crisp 1/16 world block grid instead of smooth slanted meshes.
+Vanilla banners, hanging chains and lanterns, vines, kelp, cobwebs, grass, crops, leashes, fishing lines, and player capes respond to wind, currents, gravity, and entity contact — voxelized onto the crisp 1/16 world block grid instead of smooth slanted meshes.
 
-Every moving object keeps its real vanilla shape, patterns, and resource-pack textures while swaying in coherent gusts, rain, and thunderstorms, with automatic indoor shelter detection and realtime shader shadows.
+Every moving object keeps its real vanilla shape, patterns, and resource-pack textures while swaying in coherent gusts, rain, and thunderstorms, with automatic indoor shelter detection, realtime shader shadows, and configurable simulation rate (default 20 Hz).
 
 ## Features
 
-- **Banners and Raid Captain head banners** — Floor (16 directions), wall (4 directions), and raid captain banners billow in the wind while preserving every vanilla pattern, custom dye layer, and resource pack texture.
-- **Hanging chains and lanterns** — Ceiling-hung chains, lanterns, and soul lanterns swing naturally like real pendulums according to chain length; floor lanterns, horizontal chains, and floor-to-ceiling chain columns remain untouched vanilla blocks.
-- **Leashes and third-person fishing lines** — Leashes and third-person or other players' fishing lines drape as crisp 1/16 world-aligned voxel cords with natural sag; your own first-person fishing line stays untouched vanilla for an unobstructed view.
+- **Banners and Raid Captain head banners** — Floor (16 directions), wall (4 directions), and raid captain banners billow in the wind while preserving every vanilla pattern, dye layer, and resource-pack texture.
+- **Hanging chains and lanterns** — Free-hanging ceiling chains, lanterns, and soul lanterns swing like pendulums according to chain length; floor lanterns, horizontal chains, and floor-to-ceiling chain columns stay untouched vanilla blocks.
+- **Static 3D voxel blocks & modded cross-block auto support** — Chains, hanging lantern links, grass, flowers, crops, sugar cane, and compatible modded cross (`X`), crop (`#`), and `ChainBlock` blocks gain crisp 1/16 voxel depth directly inside terrain chunks, with a configurable block blacklist.
+- **Grass, flower, and crop foliage parting** — Walking or sprinting through nearby grass, flowers, crops, and sugar cane parts them smoothly in 1/16 voxels. Under active shader packs, `AUTO` keeps static 3D shells synced with shader wind waving (overrideable with `FORCE_ON`).
+- **Hanging plants & cobwebs** — Vines, glow-berry cave vines, weeping/twisting vines, hanging roots, and cobwebs sway in the breeze and react when entities brush past.
+- **Underwater plants** — Kelp, seagrass, and live cross corals sway in underwater currents and entity wakes (`AUTO` yields cleanly to active shader packs so static 3D shells match shader water waves).
+- **Leashes and third-person fishing lines** — Leashes and third-person or other players' fishing lines drape as 1/16 world-aligned voxel cords with natural sag; your own first-person fishing line stays vanilla for an unobstructed view.
 - **Player capes** — Equipped capes ripple in the wind as 1/16 voxel cloth and automatically yield to Wavey Capes, Physics Mod, or Cloth Cloaks when installed.
-- **Per-feature toggles and quality control** — Toggle each of the six modules independently (`voxel_sway-client.toml` / `voxel_sway.json`) and tune distance LOD or pause effects instantly via ReVox's shared settings.
+- **Per-feature toggles and quality control** — Tune quality presets (`OFF` / `LOW` / `STANDARD` / `HIGH`), simulation rate (`12–60 Hz`), wind strength, entity push, block blacklist, and per-feature `AUTO` / `FORCE_ON` / `OFF` toggles via the in-game config screen (MC 1.21.1 / 26.3 NeoForge & Fabric) or `voxel_sway-client.toml` (all versions including MC 1.20.1).
 
 ## Dependencies
 
-- Requires [**ReVox**](https://www.curseforge.com/minecraft/mc-mods/revox) (shared realtime 1/16 voxelization and wind engine).
+- Requires [**Cubic**](https://www.curseforge.com/minecraft/mc-mods/cubic) (`>= 1.0.0 < 2.0.0`) — shared realtime grid-locked voxel animation, physics, and wind library.
+- Fabric builds also require Fabric API and Forge Config API Port.
 
 ## Compatibility and limits
 
-- Works with vanilla multiplayer servers without needing to be installed on the server.
-- Supports Sodium and Iris shader packs with automatic shadow-pass silhouette meshing and true face normals.
-- Automatically yields player cape rendering when Wavey Capes, Physics Mod, or Cloth Cloaks is detected (configurable per feature).
-- Pure visual re-voxelization of vanilla shapes; adds no new blocks, items, particles, or world-save data.
+- Client-side only; works on vanilla multiplayer servers without server installation (safe no-op if placed in a server `mods/` folder).
+- Supports Sodium and Iris shader packs (including MC 26.3 Iris pipeline mapping) with shadow-pass silhouette meshing and true face normals.
+- Automatically yields overlapping features when Physics Mod, Banner Physics, Wavey Capes, or Cloth Cloaks is detected (configurable per feature).
+- Pure visual voxelization of existing blocks and entities; adds no new blocks, items, particles, or world-save data.
 
 <p><a href="https://www.patreon.com/KURONAMI333"><img src="https://media.forgecdn.net/attachments/description/1564253/description_0b5d69f3-bf0d-4a38-8894-6883abaa65e9.png" width="250" height="100" alt="Support my mods on Patreon"></a> <a href="https://x.com/kuronami333"><img src="https://media.forgecdn.net/attachments/description/1564253/description_0ed421f9-f6e1-4334-8e1e-fac25c804fe6.png" width="250" height="100" alt="Follow @kuronami333 on X"></a> <a href="https://www.youtube.com/channel/UCoimycJCVZmxNKyX9Vr7Apg"><img src="https://media.forgecdn.net/attachments/description/1564253/description_b953be14-e0c1-4290-b5d3-5ae75107ce90.png" width="250" height="100" alt="Watch KURONAMI on YouTube"></a></p>
 

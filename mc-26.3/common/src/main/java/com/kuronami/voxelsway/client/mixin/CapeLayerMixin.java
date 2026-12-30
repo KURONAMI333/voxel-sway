@@ -1,8 +1,10 @@
 package com.kuronami.voxelsway.client.mixin;
 
-import com.kuronami.revox.core.mesh.BakedVoxelMesh;
-import com.kuronami.revox.impl.client.IrisCompat;
-import com.kuronami.revox.impl.client.VoxelMeshSubmitter;
+import com.kuronami.cubic.api.voxel.VoxelFrame;
+import com.kuronami.cubic.client.v1.CubicRenderer;
+import com.kuronami.cubic.client.v1.RenderOptions;
+import com.kuronami.cubic.client.v1.ShaderCompat;
+import com.kuronami.voxelsway.client.VoxelSwayClientRuntime;
 import com.kuronami.voxelsway.client.cape.VoxCapeService;
 import com.kuronami.voxelsway.client.config.VoxelSwayConfigState;
 import com.mojang.blaze3d.vertex.PoseStack;
@@ -10,7 +12,6 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.SubmitNodeCollector;
 import net.minecraft.client.renderer.entity.layers.CapeLayer;
 import net.minecraft.client.renderer.entity.state.AvatarRenderState;
-import net.minecraft.util.LightCoordsUtil;
 import net.minecraft.world.entity.Pose;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.level.Level;
@@ -50,9 +51,9 @@ public abstract class CapeLayerMixin {
         if (poseStack.last().pose().determinant() <= 0.0f) {
             return;
         }
-        boolean shadowPass = IrisCompat.isRenderingShadowPass();
-        BakedVoxelMesh mesh = VoxCapeService.getReadyCapeMesh(state.id, shadowPass);
-        if (mesh == null || mesh.quadCount() <= 0) {
+        boolean shadowPass = ShaderCompat.isShadowPass();
+        VoxelFrame frame = VoxCapeService.getReadyCapeFrame(state.id);
+        if (frame == null || frame.isEmpty()) {
             return;
         }
 
@@ -62,13 +63,12 @@ public abstract class CapeLayerMixin {
         float offZ = (float) (state.z - camPos.z);
 
         PoseStack identity = new PoseStack();
+        boolean isNether = mc.level.dimension() == Level.NETHER;
+        RenderOptions opts = VoxelSwayClientRuntime.renderOptions(isNether, offX, offY, offZ);
         if (shadowPass) {
-            VoxelMeshSubmitter.submitShadow(mesh, identity, collector, LightCoordsUtil.FULL_BRIGHT,
-                    offX, offY, offZ);
+            CubicRenderer.drawShadowWithPose(frame, identity, collector, opts);
         } else {
-            boolean isNether = mc.level.dimension() == Level.NETHER;
-            VoxelMeshSubmitter.submit(mesh, identity, collector, packedLight, false, isNether,
-                    offX, offY, offZ);
+            CubicRenderer.drawWithPose(frame, identity, packedLight, collector, opts);
         }
         ci.cancel();
     }

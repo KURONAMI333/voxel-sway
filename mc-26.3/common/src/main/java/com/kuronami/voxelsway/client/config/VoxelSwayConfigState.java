@@ -1,10 +1,8 @@
 package com.kuronami.voxelsway.client.config;
 
-import com.kuronami.revox.api.ReVoxQuality;
-import com.kuronami.revox.impl.client.CompatModDetector;
-import com.kuronami.revox.impl.client.IrisCompat;
-import com.kuronami.revox.impl.client.ReVoxEngine;
+import com.kuronami.cubic.client.v1.ShaderCompat;
 import com.kuronami.voxelsway.client.VoxelSwayClientRuntime;
+import com.kuronami.voxelsway.client.compat.CompatModDetector;
 import java.util.List;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.resources.Identifier;
@@ -18,6 +16,12 @@ import net.minecraft.world.level.block.state.BlockState;
  * render and simulation code reads only from here, so common code never touches loader APIs.</p>
  */
 public final class VoxelSwayConfigState {
+
+    private static volatile VoxelSwayQuality qualityPreset = VoxelSwayQuality.STANDARD;
+    private static volatile int simHz = 20;
+    private static volatile float windStrength = 1.0f;
+    private static volatile boolean playerPush = true;
+    private static volatile int vanillaShadeMode = 1;
 
     private static volatile ToggleMode banners = ToggleMode.AUTO;
     private static volatile boolean captainHeadBanners = true;
@@ -37,6 +41,60 @@ public final class VoxelSwayConfigState {
     }
 
     // ---------- raw values ----------
+
+    public static VoxelSwayQuality qualityPreset() {
+        return qualityPreset;
+    }
+
+    public static int simHz() {
+        return simHz;
+    }
+
+    public static float windStrength() {
+        return windStrength;
+    }
+
+    public static boolean playerPush() {
+        return playerPush;
+    }
+
+    public static int vanillaShadeMode() {
+        return vanillaShadeMode;
+    }
+
+    public static boolean vanillaDirectionalShade() {
+        return vanillaShadeMode != 0;
+    }
+
+    public static void setQualityPreset(VoxelSwayQuality value) {
+        VoxelSwayQuality next = value != null ? value : VoxelSwayQuality.STANDARD;
+        boolean changed = qualityPreset != next;
+        qualityPreset = next;
+        if (changed) {
+            VoxelSwayClientRuntime.onStatic3dConfigChanged();
+            VoxelSwayClientRuntime.onCategoryConfigChanged();
+        }
+    }
+
+    public static void setSimHz(int value) {
+        simHz = Math.max(12, Math.min(60, value));
+    }
+
+    public static void setWindStrength(float value) {
+        if (!Float.isFinite(value)) {
+            windStrength = 1.0f;
+            return;
+        }
+        windStrength = Math.max(0.0f, Math.min(2.5f, value));
+    }
+
+    public static void setPlayerPush(boolean value) {
+        playerPush = value;
+    }
+
+    public static void setVanillaShadeMode(int value) {
+        vanillaShadeMode = Math.max(0, Math.min(1, value));
+    }
 
     public static ToggleMode bannersMode() {
         return banners;
@@ -200,7 +258,7 @@ public final class VoxelSwayConfigState {
     // ---------- resolved feature activation (AUTO degradation) ----------
 
     public static boolean isBannersActive() {
-        if (ReVoxEngine.qualityPreset() == ReVoxQuality.OFF) {
+        if (qualityPreset == VoxelSwayQuality.OFF) {
             return false;
         }
         return switch (banners) {
@@ -211,11 +269,11 @@ public final class VoxelSwayConfigState {
     }
 
     public static boolean isCaptainHeadBannersActive() {
-        return ReVoxEngine.qualityPreset() != ReVoxQuality.OFF && captainHeadBanners;
+        return qualityPreset != VoxelSwayQuality.OFF && captainHeadBanners;
     }
 
     public static boolean isLeashesActive() {
-        if (ReVoxEngine.qualityPreset() == ReVoxQuality.OFF) {
+        if (qualityPreset == VoxelSwayQuality.OFF) {
             return false;
         }
         return switch (leashes) {
@@ -226,15 +284,15 @@ public final class VoxelSwayConfigState {
     }
 
     public static boolean isThirdPersonFishingLineActive() {
-        return ReVoxEngine.qualityPreset() != ReVoxQuality.OFF && thirdPersonFishingLine;
+        return qualityPreset != VoxelSwayQuality.OFF && thirdPersonFishingLine;
     }
 
     public static boolean isHangingChainsAndLanternsActive() {
-        return ReVoxEngine.qualityPreset() != ReVoxQuality.OFF && hangingChainsAndLanterns;
+        return qualityPreset != VoxelSwayQuality.OFF && hangingChainsAndLanterns;
     }
 
     public static boolean isPlayerCapesActive() {
-        if (ReVoxEngine.qualityPreset() == ReVoxQuality.OFF) {
+        if (qualityPreset == VoxelSwayQuality.OFF) {
             return false;
         }
         return switch (playerCapes) {
@@ -263,15 +321,15 @@ public final class VoxelSwayConfigState {
     }
 
     public static boolean isStatic3dVoxelBlocksActive() {
-        return ReVoxEngine.qualityPreset() != ReVoxQuality.OFF && static3dVoxelBlocks;
+        return qualityPreset != VoxelSwayQuality.OFF && static3dVoxelBlocks;
     }
 
     public static boolean isModdedCrossBlocksActive() {
-        return ReVoxEngine.qualityPreset() != ReVoxQuality.OFF && moddedCrossBlocks;
+        return qualityPreset != VoxelSwayQuality.OFF && moddedCrossBlocks;
     }
 
     private static boolean isPhysicsToggleActive(ToggleMode mode) {
-        if (ReVoxEngine.qualityPreset() == ReVoxQuality.OFF) {
+        if (qualityPreset == VoxelSwayQuality.OFF) {
             return false;
         }
         return switch (mode) {
@@ -287,13 +345,13 @@ public final class VoxelSwayConfigState {
      * 3-layer 1/16 voxel shells, shader waving, lighting, and terrain shadows intact.
      */
     private static boolean isShaderAwarePhysicsToggleActive(ToggleMode mode) {
-        if (ReVoxEngine.qualityPreset() == ReVoxQuality.OFF) {
+        if (qualityPreset == VoxelSwayQuality.OFF) {
             return false;
         }
         return switch (mode) {
             case FORCE_ON -> true;
             case OFF -> false;
-            case AUTO -> !CompatModDetector.hasPhysicsMod() && !IrisCompat.isShaderPackInUse();
+            case AUTO -> !CompatModDetector.hasPhysicsMod() && !ShaderCompat.isShaderPackInUse();
         };
     }
 }

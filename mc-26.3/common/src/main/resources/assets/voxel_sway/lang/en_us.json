@@ -32,5 +32,19 @@
   "voxel_sway.configuration.blockBlacklist.tooltip": "Block IDs excluded from 3D voxel shells and dynamic sway (supports exact 'modid:block_name' and wildcard 'modid:*').",
   "voxel_sway.toggle.auto": "Auto",
   "voxel_sway.toggle.force_on": "Force On",
-  "voxel_sway.toggle.off": "Off"
+  "voxel_sway.toggle.off": "Off",
+  "voxel_sway.configuration.qualityPreset": "Quality Preset",
+  "voxel_sway.configuration.qualityPreset.tooltip": "Controls active simulation budgets and LOD distances for Voxel Sway (OFF / LOW / STANDARD / HIGH).",
+  "voxel_sway.configuration.simHz": "Simulation Rate (Hz)",
+  "voxel_sway.configuration.simHz.tooltip": "Physics and re-voxelization update rate per second (12-60, default 20).",
+  "voxel_sway.configuration.windStrength": "Wind Strength",
+  "voxel_sway.configuration.windStrength.tooltip": "Global multiplier for Voxel Sway wind strength (0.0-2.5, default 1.0).",
+  "voxel_sway.configuration.playerPush": "Entity & Player Push",
+  "voxel_sway.configuration.playerPush.tooltip": "Allow nearby players and entities to push and disturb voxelized cloth and hanging objects.",
+  "voxel_sway.configuration.vanillaShadeMode": "Vanilla Shading Mode",
+  "voxel_sway.configuration.vanillaShadeMode.tooltip": "When shaders are off: 1 = block-like directional face shading (matches wool), 0 = true outward normals.",
+  "voxel_sway.quality.off": "Off",
+  "voxel_sway.quality.low": "Low",
+  "voxel_sway.quality.standard": "Standard",
+  "voxel_sway.quality.high": "High"
 }

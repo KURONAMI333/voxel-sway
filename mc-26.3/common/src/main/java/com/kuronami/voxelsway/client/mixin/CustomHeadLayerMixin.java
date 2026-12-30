@@ -1,8 +1,10 @@
 package com.kuronami.voxelsway.client.mixin;
 
-import com.kuronami.revox.core.mesh.BakedVoxelMesh;
-import com.kuronami.revox.impl.client.IrisCompat;
-import com.kuronami.revox.impl.client.VoxelMeshSubmitter;
+import com.kuronami.cubic.api.voxel.VoxelFrame;
+import com.kuronami.cubic.client.v1.CubicRenderer;
+import com.kuronami.cubic.client.v1.RenderOptions;
+import com.kuronami.cubic.client.v1.ShaderCompat;
+import com.kuronami.voxelsway.client.VoxelSwayClientRuntime;
 import com.kuronami.voxelsway.client.banner.VoxCaptainBannerService;
 import com.kuronami.voxelsway.client.config.VoxelSwayConfigState;
 import com.mojang.blaze3d.vertex.PoseStack;
@@ -19,7 +21,6 @@ import net.minecraft.client.renderer.entity.layers.CustomHeadLayer;
 import net.minecraft.client.renderer.entity.layers.RenderLayer;
 import net.minecraft.client.renderer.entity.state.LivingEntityRenderState;
 import net.minecraft.client.renderer.texture.OverlayTexture;
-import net.minecraft.util.LightCoordsUtil;
 import net.minecraft.util.Unit;
 import net.minecraft.world.level.Level;
 import org.joml.Vector3f;
@@ -69,10 +70,10 @@ public abstract class CustomHeadLayerMixin<S extends LivingEntityRenderState, M 
         if (poseStack.last().pose().determinant() <= 0.0f) {
             return;
         }
-        boolean shadowPass = IrisCompat.isRenderingShadowPass();
-        BakedVoxelMesh mesh = VoxCaptainBannerService.getReadyMeshAt(
-                entityState.x, entityState.y, entityState.z, shadowPass);
-        if (mesh == null || mesh.quadCount() <= 0) {
+        boolean shadowPass = ShaderCompat.isShadowPass();
+        VoxelFrame frame = VoxCaptainBannerService.getReadyFrameAt(
+                entityState.x, entityState.y, entityState.z);
+        if (frame == null || frame.isEmpty()) {
             return;
         }
 
@@ -104,13 +105,12 @@ public abstract class CustomHeadLayerMixin<S extends LivingEntityRenderState, M 
 
         PoseStack worldPose = new PoseStack();
         worldPose.translate(barPos.x, barPos.y, barPos.z);
+        boolean isNether = mc.level.dimension() == Level.NETHER;
+        RenderOptions opts = VoxelSwayClientRuntime.renderOptions(isNether);
         if (shadowPass) {
-            VoxelMeshSubmitter.submitShadow(mesh, worldPose, collector,
-                    LightCoordsUtil.FULL_BRIGHT, 0.0F, 0.0F, 0.0F);
+            CubicRenderer.drawShadowWithPose(frame, worldPose, collector, opts);
         } else {
-            boolean isNether = mc.level.dimension() == Level.NETHER;
-            VoxelMeshSubmitter.submit(mesh, worldPose, collector, packedLight, false, isNether,
-                    0.0F, 0.0F, 0.0F);
+            CubicRenderer.drawWithPose(frame, worldPose, packedLight, collector, opts);
         }
         ci.cancel();
     }

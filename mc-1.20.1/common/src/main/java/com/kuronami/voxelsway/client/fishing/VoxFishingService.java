@@ -1,7 +1,7 @@
 package com.kuronami.voxelsway.client.fishing;
 
-import com.kuronami.revox.core.sim.RopeSolver;
-import com.kuronami.revox.impl.client.ReVoxEngine;
+import com.kuronami.cubic.api.motion.RopeConfig;
+import com.kuronami.cubic.api.motion.RopeSim;
 import com.kuronami.voxelsway.client.VoxelSwayClientRuntime;
 import com.kuronami.voxelsway.client.config.VoxelSwayConfigState;
 import com.kuronami.voxelsway.client.leash.VoxLeashSupport;
@@ -30,7 +30,7 @@ import net.minecraft.world.phys.shapes.VoxelShape;
 
 /**
  * Third-person fishing line rope simulation. The line between the bobber and the rod hand is
- * simulated with {@link RopeSolver} in bobber-relative coordinates during the client tick and
+ * simulated with {@link RopeSim} in bobber-relative coordinates during the client tick and
  * rendered as a slim 3D filament by {@link VoxFishingHookRenderer}; first-person lines keep the
  * vanilla strip.
  */
@@ -46,8 +46,12 @@ public final class VoxFishingService {
     private static final double MIN_ENDPOINT_CLEARANCE = 0.04;
     private static final double MAX_UPWARD_ARC = 0.15;
 
+    private static final RopeConfig FISHING_ROPE_CONFIG = RopeConfig.builder()
+            .nodeCount(NODE_COUNT)
+            .build();
+
     private static final class Entry {
-        final RopeSolver solver = new RopeSolver(NODE_COUNT);
+        final RopeSim solver = new RopeSim(FISHING_ROPE_CONFIG);
         final double[] clamped = new double[NODE_COUNT * 3];
         volatile double[] renderPoints;
         long lastTick;
@@ -89,7 +93,7 @@ public final class VoxFishingService {
     }
 
     public static void tick(Minecraft mc, ClientLevel level, double timeSec, double dt, long simTick) {
-        int maxRopes = ReVoxEngine.qualityPreset().maxRopes();
+        int maxRopes = VoxelSwayConfigState.qualityPreset().maxRopes();
         int budget = Math.max(0, maxRopes - VoxLeashSupport.activeCount());
         if (!VoxelSwayConfigState.isThirdPersonFishingLineActive() || budget <= 0) {
             LINES.clear();

@@ -1,8 +1,8 @@
 package com.kuronami.voxelsway.fabric;
 
-import com.kuronami.revox.impl.client.CompatModDetector;
 import com.kuronami.voxelsway.VoxelSwayConstants;
 import com.kuronami.voxelsway.client.VoxelSwayClientRuntime;
+import com.kuronami.voxelsway.client.compat.CompatModDetector;
 import com.kuronami.voxelsway.client.banner.VoxBannerRenderer;
 import com.kuronami.voxelsway.client.fishing.VoxFishingHookRenderer;
 import com.kuronami.voxelsway.client.model.ModdedBlockGeometryDetector;
@@ -75,6 +75,7 @@ public final class VoxelSwayFabricClient implements ClientModInitializer {
         CompatModDetector.resolve(id -> FabricLoader.getInstance().isModLoaded(id));
         StackedShellRenderer.registerRenderType(
                 RenderType.create("voxel_sway_shell_cutout", StackedShellRenderer.shellRenderSetup()));
+        StackedShellRenderer.registerIrisPipelineIfPresent();
 
         BlockEntityRendererRegistry.register(BlockEntityTypes.BANNER, VoxBannerRenderer::new);
         EntityRendererRegistry.register(EntityTypes.FISHING_BOBBER, VoxFishingHookRenderer::new);

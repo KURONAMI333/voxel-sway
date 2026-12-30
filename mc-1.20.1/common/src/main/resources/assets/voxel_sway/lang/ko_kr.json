@@ -32,5 +32,19 @@
   "voxel_sway.configuration.blockBlacklist.tooltip": "3D 복셀 입체화 및 동적 흔들림에서 제외할 블록 ID 목록(정확한 'modid:block_name' 또는 와일드카드 'modid:*' 지원).",
   "voxel_sway.toggle.auto": "자동",
   "voxel_sway.toggle.force_on": "강제 켜기",
-  "voxel_sway.toggle.off": "끄기"
+  "voxel_sway.toggle.off": "끄기",
+  "voxel_sway.configuration.qualityPreset": "품질 프리셋",
+  "voxel_sway.configuration.qualityPreset.tooltip": "Voxel Sway의 활성 시뮬레이션 한도와 LOD 거리를 제어합니다 (끄기 / 낮음 / 표준 / 높음).",
+  "voxel_sway.configuration.simHz": "시뮬레이션 빈도 (Hz)",
+  "voxel_sway.configuration.simHz.tooltip": "초당 물리 연산 및 재복셀화 갱신 횟수입니다 (12-60, 기본값 20).",
+  "voxel_sway.configuration.windStrength": "바람 세기",
+  "voxel_sway.configuration.windStrength.tooltip": "Voxel Sway 전역 바람 세기 배율입니다 (0.0-2.5, 기본값 1.0).",
+  "voxel_sway.configuration.playerPush": "엔티티 및 플레이어 밀기",
+  "voxel_sway.configuration.playerPush.tooltip": "가까운 플레이어와 엔티티가 복셀화된 천과 매달린 물체를 밀고 흔들 수 있게 합니다.",
+  "voxel_sway.configuration.vanillaShadeMode": "바닐라 음영 모드",
+  "voxel_sway.configuration.vanillaShadeMode.tooltip": "셰이더가 꺼져 있을 때: 1 = 블록형 방향 면 음영(양털과 동일), 0 = 실제 외향 법선 사용.",
+  "voxel_sway.quality.off": "끄기",
+  "voxel_sway.quality.low": "낮음",
+  "voxel_sway.quality.standard": "표준",
+  "voxel_sway.quality.high": "높음"
 }

@@ -1,6 +1,6 @@
 package com.kuronami.voxelsway.fabric;
 
-import com.kuronami.revox.impl.client.CompatModDetector;
+import com.kuronami.voxelsway.client.compat.CompatModDetector;
 import com.kuronami.voxelsway.VoxelSwayConstants;
 import com.kuronami.voxelsway.client.VoxelSwayClientRuntime;
 import com.kuronami.voxelsway.client.banner.VoxBannerRenderer;

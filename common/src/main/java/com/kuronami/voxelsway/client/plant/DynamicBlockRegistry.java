@@ -1,6 +1,6 @@
 package com.kuronami.voxelsway.client.plant;
 
-import com.kuronami.revox.core.mesh.BakedVoxelMesh;
+import com.kuronami.cubic.api.voxel.VoxelFrame;
 import com.kuronami.voxelsway.client.VoxelSwayClientRuntime.WorldPassBatch;
 import com.kuronami.voxelsway.client.config.VoxelSwayConfigState;
 import com.kuronami.voxelsway.client.pendulum.VoxPendulumService;
@@ -15,9 +15,9 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.core.SectionPos;
 
 /**
- * Unified lookup, chunk-section invalidation, and short-lived retiring mesh overlap buffer across
- * all dynamic block services (pendulums, hanging plants, underwater plants, cobwebs, and foliage
- * parting).
+ * Unified lookup, chunk-section invalidation, and short-lived retiring {@link VoxelFrame} overlap
+ * buffer across all dynamic block services (pendulums, hanging plants, underwater plants, cobwebs,
+ * and foliage parting).
  */
 public final class DynamicBlockRegistry {
 
@@ -25,11 +25,7 @@ public final class DynamicBlockRegistry {
     private static final int MAX_RETIRING = 512;
 
     private static final class RetiringItem {
-        final BakedVoxelMesh singleColor;
-        final BakedVoxelMesh singleShadow;
-        final BakedVoxelMesh[] chunkColors;
-        final BakedVoxelMesh[] chunkShadows;
-        final int chunkCount;
+        final VoxelFrame frame;
         final double wx;
         final double wy;
         final double wz;
@@ -40,15 +36,10 @@ public final class DynamicBlockRegistry {
         final boolean rotate45;
         int ttl;
 
-        RetiringItem(BakedVoxelMesh singleColor, BakedVoxelMesh singleShadow,
-                     BakedVoxelMesh[] chunkColors, BakedVoxelMesh[] chunkShadows, int chunkCount,
+        RetiringItem(VoxelFrame frame,
                      double wx, double wy, double wz, float midYOffset, float boundRadius,
                      int packedLight, boolean allowShadow, boolean rotate45) {
-            this.singleColor = singleColor;
-            this.singleShadow = singleShadow;
-            this.chunkColors = chunkColors;
-            this.chunkShadows = chunkShadows;
-            this.chunkCount = chunkCount;
+            this.frame = frame;
             this.wx = wx;
             this.wy = wy;
             this.wz = wz;
@@ -77,40 +68,17 @@ public final class DynamicBlockRegistry {
                 || (VoxelSwayConfigState.isFoliagePartingActive() && VoxFoliagePartingService.isDynamicBlock(pos));
     }
 
-    public static void retireSingle(BakedVoxelMesh colorMesh, BakedVoxelMesh shadowMesh,
+    public static void retireSingle(VoxelFrame frame,
                                     double wx, double wy, double wz, float midYOffset, float boundRadius,
                                     int packedLight, boolean allowShadow, boolean rotate45) {
-        if (colorMesh == null || colorMesh.quadCount() <= 0) {
+        if (frame == null || frame.isEmpty()) {
             return;
         }
         if (RETIRING.size() >= MAX_RETIRING) {
             RETIRING.remove(0);
         }
-        RETIRING.add(new RetiringItem(colorMesh, shadowMesh, null, null, 0,
-                wx, wy, wz, midYOffset, boundRadius, packedLight, allowShadow, rotate45));
-    }
-
-    public static void retireChunks(BakedVoxelMesh[] colorChunks, BakedVoxelMesh[] shadowChunks, int chunkCount,
-                                    double wx, double wy, double wz, float midYOffset, float boundRadius,
-                                    int packedLight, boolean allowShadow, boolean rotate45) {
-        if (colorChunks == null || chunkCount <= 0) {
-            return;
-        }
-        boolean any = false;
-        for (int i = 0; i < chunkCount; i++) {
-            if (colorChunks[i] != null && colorChunks[i].quadCount() > 0) {
-                any = true;
-                break;
-            }
-        }
-        if (!any) {
-            return;
-        }
-        if (RETIRING.size() >= MAX_RETIRING) {
-            RETIRING.remove(0);
-        }
-        RETIRING.add(new RetiringItem(null, null, colorChunks, shadowChunks, chunkCount,
-                wx, wy, wz, midYOffset, boundRadius, packedLight, allowShadow, rotate45));
+        RETIRING.add(new RetiringItem(frame, wx, wy, wz, midYOffset, boundRadius,
+                packedLight, allowShadow, rotate45));
     }
 
     public static void tickRetiring() {
@@ -149,25 +117,10 @@ public final class DynamicBlockRegistry {
                     item.boundRadius, 28.0 * 28.0)) {
                 continue;
             }
-            if (item.singleColor != null) {
-                BakedVoxelMesh mesh = batch.shadowPass ? item.singleShadow : item.singleColor;
-                if (item.rotate45) {
-                    batch.submitRotated45(mesh, item.packedLight, offX, offY, offZ);
-                } else {
-                    batch.submit(mesh, item.packedLight, offX, offY, offZ);
-                }
-            } else if (item.chunkColors != null) {
-                BakedVoxelMesh[] arr = batch.shadowPass ? item.chunkShadows : item.chunkColors;
-                if (arr == null) {
-                    continue;
-                }
-                for (int c = 0; c < item.chunkCount; c++) {
-                    if (item.rotate45) {
-                        batch.submitRotated45(arr[c], item.packedLight, offX, offY, offZ);
-                    } else {
-                        batch.submit(arr[c], item.packedLight, offX, offY, offZ);
-                    }
-                }
+            if (item.rotate45) {
+                batch.submitRotated45(item.frame, item.packedLight, offX, offY, offZ);
+            } else {
+                batch.submit(item.frame, item.packedLight, offX, offY, offZ);
             }
         }
     }

@@ -12,13 +12,18 @@ legacyForge {
     addModdingDependenciesTo(sourceSets.test)
 }
 
-def revoxJar = files(rootProject.file('../../mod-208-revox/mc-1.20.1/forge/build/devlibs/revox-0.1.0+forge-1.20.1-0.1.0.jar'))
+repositories {
+    maven {
+        url = uri(rootProject.file('../../mod-210-cubic/maven'))
+    }
+}
 
 dependencies {
-    compileOnly revoxJar
+    modCompileOnly "com.kuronami.cubic:cubic-forge-1.20.1:${cubic_version}"
     compileOnly 'org.spongepowered:mixin:0.8.5'
 
-    testImplementation revoxJar
+    testImplementation "com.kuronami.cubic:cubic-core:${cubic_version}"
+    testImplementation "com.kuronami.cubic:cubic-forge-1.20.1:${cubic_version}"
     testImplementation 'org.junit.jupiter:junit-jupiter:5.10.2'
     testRuntimeOnly 'org.junit.platform:junit-platform-launcher:1.10.2'
 }

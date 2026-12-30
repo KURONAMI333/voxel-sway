@@ -10,8 +10,8 @@ base {
 
 repositories {
     maven {
-        name = 'ReVoxLocal'
-        url = uri(rootProject.file('../mod-208-revox/maven'))
+        name = 'CubicLocal'
+        url = uri(rootProject.file('../mod-210-cubic/maven'))
     }
 }
 
@@ -41,7 +41,7 @@ neoForge {
 }
 
 dependencies {
-    implementation "com.kuronami.revox:revox-neoforge-1.21.1:${revox_version}"
+    implementation "com.kuronami.cubic:cubic-neoforge-1.21.1:${cubic_version}"
     compileOnly 'org.spongepowered:mixin:0.8.5'
 }
 

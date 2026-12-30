@@ -1,8 +1,9 @@
 package com.kuronami.voxelsway.client.plant;
 
-import com.kuronami.revox.core.grid.VoxelColor;
-import com.kuronami.revox.core.grid.VoxelField;
-import com.kuronami.revox.impl.texture.TextureSamplerUtil;
+import com.kuronami.cubic.api.voxel.VoxelColor;
+import com.kuronami.cubic.api.voxel.VoxelTexture;
+import com.kuronami.cubic.api.voxel.VoxelWriter;
+import com.kuronami.cubic.client.v1.TextureSampler;
 import java.util.Arrays;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
@@ -138,21 +139,22 @@ public final class PlantTextureCache {
         if (cached != null) {
             return cached;
         }
-        TextureSamplerUtil.PixelBuffer pb = TextureSamplerUtil.loadResourceArgb(loc);
-        if (pb == null || pb.argb() == null || pb.width() <= 0 || pb.height() <= 0) {
+        VoxelTexture tex = TextureSampler.read(loc);
+        if (tex == null || tex.width() <= 0 || tex.height() <= 0) {
             int[] fb = cobwebFallback ? FALLBACK_COBWEB_16 : FALLBACK_PLANT_16;
             CACHE.put(loc, fb);
             return fb;
         }
-        int w = pb.width();
-        int h = pb.height();
+        int w = tex.width();
+        int h = tex.height();
+        int[] argb = tex.copyArgb();
         // Animated vertical strips (kelp, seagrass) store frame 0 in the top w x w pixels.
         int frameH = Math.min(w, h);
         int[] out = new int[256];
         if (w == 16 && frameH == 16) {
-            System.arraycopy(pb.argb(), 0, out, 0, 256);
+            System.arraycopy(argb, 0, out, 0, 256);
         } else {
-            VoxelColor.sampleNearest(pb.argb(), w, frameH, 16, 16, out);
+            VoxelColor.sampleNearest(argb, w, frameH, 16, 16, out);
         }
         CACHE.put(loc, out);
         return out;
@@ -220,7 +222,7 @@ public final class PlantTextureCache {
      * 4x-5x fewer quads than staircase-diagonal planes.
      */
     public static void rasterizeCrossPlant(
-            VoxelField field,
+            VoxelWriter writer,
             int[] tex16,
             int tintRgb,
             double baseX,
@@ -231,7 +233,7 @@ public final class PlantTextureCache {
             boolean ceilingHung,
             boolean emissiveBerries
     ) {
-        if (field == null || tex16 == null || tex16.length < 256) {
+        if (writer == null || tex16 == null || tex16.length < 256) {
             return;
         }
         double tiltSq = tiltX * tiltX + tiltZ * tiltZ;
@@ -264,8 +266,8 @@ public final class PlantTextureCache {
                 double span = (tx + 0.5) / 16.0;
                 int vx = (int) Math.floor((baseX + span + dx) * 16.0);
                 int vz = (int) Math.floor((baseZ + span + dz) * 16.0);
-                field.setWorldVoxel(vx, vy, centerVz, packed);
-                field.setWorldVoxel(centerVx, vy, vz, packed);
+                writer.setVoxel(vx, vy, centerVz, packed);
+                writer.setVoxel(centerVx, vy, vz, packed);
             }
         }
     }
@@ -277,7 +279,7 @@ public final class PlantTextureCache {
      * staircase quad bloat.
      */
     public static void rasterizeCrossPlantSegment(
-            VoxelField field,
+            VoxelWriter writer,
             int[] tex16,
             int tintRgb,
             double tipOffsetX,
@@ -289,7 +291,7 @@ public final class PlantTextureCache {
             boolean ceilingHung,
             boolean emissiveBerries
     ) {
-        if (field == null || tex16 == null || tex16.length < 256) {
+        if (writer == null || tex16 == null || tex16.length < 256) {
             return;
         }
         int len = Math.max(1, totalLen);
@@ -321,8 +323,8 @@ public final class PlantTextureCache {
                 double span = (tx + 0.5) / 16.0;
                 int vx = (int) Math.floor((span + dx) * 16.0);
                 int vz = (int) Math.floor((span + dz) * 16.0);
-                field.setWorldVoxel(vx, vy, centerVz, packed);
-                field.setWorldVoxel(centerVx, vy, vz, packed);
+                writer.setVoxel(vx, vy, centerVz, packed);
+                writer.setVoxel(centerVx, vy, vz, packed);
             }
         }
     }
@@ -332,14 +334,14 @@ public final class PlantTextureCache {
      * flower disc tilted gently toward east (+X) like vanilla's sunflower head.
      */
     public static void rasterizeSunflowerUpper(
-            VoxelField field,
+            VoxelWriter writer,
             double baseX,
             double baseY,
             double baseZ,
             double tiltX,
             double tiltZ
     ) {
-        if (field == null) {
+        if (writer == null) {
             return;
         }
         int[] stemTex = getSunflowerStemTexture16();
@@ -347,7 +349,7 @@ public final class PlantTextureCache {
         int[] backTex = getSunflowerBackTexture16();
 
         // Lower 8 rows of sunflower_top.png form the stem connecting to sunflower_bottom.
-        rasterizeCrossPlant(field, stemTex, -1, baseX, baseY, baseZ, tiltX * 0.45, tiltZ * 0.45, false, false);
+        rasterizeCrossPlant(writer, stemTex, -1, baseX, baseY, baseZ, tiltX * 0.45, tiltZ * 0.45, false, false);
 
         // Flower head disc centered near upper half, tilted +X like vanilla sunflower.json.
         double headCenterX = baseX + 0.55 + tiltX * 0.65;
@@ -375,10 +377,10 @@ public final class PlantTextureCache {
                 double pxBack = headCenterX + xTilt - 0.03;
                 int vz = (int) Math.floor(pz * 16.0);
                 if (frontPacked != VoxelColor.EMPTY) {
-                    field.setWorldVoxel((int) Math.floor(pxFront * 16.0), vy, vz, frontPacked);
+                    writer.setVoxel((int) Math.floor(pxFront * 16.0), vy, vz, frontPacked);
                 }
                 if (backPacked != VoxelColor.EMPTY) {
-                    field.setWorldVoxel((int) Math.floor(pxBack * 16.0), vy, vz, backPacked);
+                    writer.setVoxel((int) Math.floor(pxBack * 16.0), vy, vz, backPacked);
                 }
             }
         }
@@ -389,13 +391,13 @@ public final class PlantTextureCache {
      * recessed by 1/16 to match farmland height, bending toward {@code (tiltX, tiltZ)} at the top.
      */
     public static void rasterizeCropPlant(
-            VoxelField field,
+            VoxelWriter writer,
             int[] tex16,
             int tintRgb,
             double tiltX,
             double tiltZ
     ) {
-        if (field == null || tex16 == null || tex16.length < 256) {
+        if (writer == null || tex16 == null || tex16.length < 256) {
             return;
         }
         double tiltSq = tiltX * tiltX + tiltZ * tiltZ;
@@ -425,11 +427,11 @@ public final class PlantTextureCache {
                 }
                 double span = (tx + 0.5) / 16.0;
                 int vzSpan = (int) Math.floor((span + dz) * 16.0);
-                field.setWorldVoxel(vx4, vy, vzSpan, packed);
-                field.setWorldVoxel(vx12, vy, vzSpan, packed);
+                writer.setVoxel(vx4, vy, vzSpan, packed);
+                writer.setVoxel(vx12, vy, vzSpan, packed);
                 int vxSpan = (int) Math.floor((span + dx) * 16.0);
-                field.setWorldVoxel(vxSpan, vy, vz4, packed);
-                field.setWorldVoxel(vxSpan, vy, vz12, packed);
+                writer.setVoxel(vxSpan, vy, vz4, packed);
+                writer.setVoxel(vxSpan, vy, vz12, packed);
             }
         }
     }
@@ -439,7 +441,7 @@ public final class PlantTextureCache {
      * against block walls ({@code 0.5/16} and {@code 15.5/16}) and continuous global bending.
      */
     public static void rasterizeVineFace(
-            VoxelField field,
+            VoxelWriter writer,
             int[] tex16,
             int tintRgb,
             boolean north,
@@ -454,7 +456,7 @@ public final class PlantTextureCache {
             int totalLen,
             boolean wallPinned
     ) {
-        if (field == null || tex16 == null || tex16.length < 256) {
+        if (writer == null || tex16 == null || tex16.length < 256) {
             return;
         }
         if (up) {
@@ -465,7 +467,7 @@ public final class PlantTextureCache {
                 for (int tx = 0; tx < 16; tx++) {
                     int packed = packPlantColor(tex16[row + tx], tintRgb, false);
                     if (packed != VoxelColor.EMPTY) {
-                        field.setWorldVoxel(tx, vy, ty, packed);
+                        writer.setVoxel(tx, vy, ty, packed);
                     }
                 }
             }
@@ -497,16 +499,16 @@ public final class PlantTextureCache {
                 }
                 double span = (tx + 0.5) / 16.0;
                 if (north) {
-                    field.setWorldVoxel((int) Math.floor((span + dx) * 16.0), vy, vzNorth, packed);
+                    writer.setVoxel((int) Math.floor((span + dx) * 16.0), vy, vzNorth, packed);
                 }
                 if (south) {
-                    field.setWorldVoxel((int) Math.floor((span + dx) * 16.0), vy, vzSouth, packed);
+                    writer.setVoxel((int) Math.floor((span + dx) * 16.0), vy, vzSouth, packed);
                 }
                 if (west) {
-                    field.setWorldVoxel(vxWest, vy, (int) Math.floor((span + dz) * 16.0), packed);
+                    writer.setVoxel(vxWest, vy, (int) Math.floor((span + dz) * 16.0), packed);
                 }
                 if (east) {
-                    field.setWorldVoxel(vxEast, vy, (int) Math.floor((span + dz) * 16.0), packed);
+                    writer.setVoxel(vxEast, vy, (int) Math.floor((span + dz) * 16.0), packed);
                 }
             }
         }
@@ -517,13 +519,13 @@ public final class PlantTextureCache {
      * {@code (sagX, sagY, sagZ)} weighted by {@code sin(PI * u) * sin(PI * v)}.
      */
     public static void rasterizeCobweb(
-            VoxelField field,
+            VoxelWriter writer,
             int[] tex16,
             double sagX,
             double sagY,
             double sagZ
     ) {
-        if (field == null || tex16 == null || tex16.length < 256) {
+        if (writer == null || tex16 == null || tex16.length < 256) {
             return;
         }
         for (int ty = 0; ty < 16; ty++) {
@@ -545,9 +547,9 @@ public final class PlantTextureCache {
 
                 double span = (tx + 0.5) / 16.0;
                 int vy = (int) Math.floor((baseY + dy) * 16.0);
-                field.setWorldVoxel((int) Math.floor((span + dx) * 16.0), vy,
+                writer.setVoxel((int) Math.floor((span + dx) * 16.0), vy,
                         (int) Math.floor((0.5 + dz) * 16.0), packed);
-                field.setWorldVoxel((int) Math.floor((0.5 + dx) * 16.0), vy,
+                writer.setVoxel((int) Math.floor((0.5 + dx) * 16.0), vy,
                         (int) Math.floor((span + dz) * 16.0), packed);
             }
         }
