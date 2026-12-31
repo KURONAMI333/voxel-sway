@@ -16,7 +16,7 @@ Every moving object keeps its real vanilla shape, patterns, and resource-pack te
 
 ## Dependencies
 
-- Requires [**Cubic**](https://www.curseforge.com/minecraft/mc-mods/cubic) (`>= 1.0.0 < 2.0.0`) — shared realtime grid-locked voxel animation, physics, and wind library.
+- Requires [**Cubic**](https://www.curseforge.com/minecraft/mc-mods/cubic) (`1.0.x`) — shared realtime grid-locked voxel animation, physics, and wind library.
 - Fabric builds also require Fabric API and Forge Config API Port.
 
 ## Compatibility and limits
