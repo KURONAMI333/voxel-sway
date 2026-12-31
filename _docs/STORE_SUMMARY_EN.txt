@@ -1,1 +1,1 @@
-Bring vanilla banners, chains, lanterns, plants, crops, cobwebs, leashes, fishing lines, and capes to life with 1/16 grid-locked voxel physics.
+Animates banners, chains, lanterns, plants, crops, cobwebs, leashes, fishing lines, and capes on the 1/16 voxel grid.
