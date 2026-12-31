@@ -2,7 +2,12 @@
 
 Client-side grid-locked voxel physics for vanilla and modded blocks, powered by [Cubic](https://github.com/KURONAMI333/cubic).
 
+<p><img src="https://media.forgecdn.net/attachments/description/1916022/description_73dcc123-c005-41f0-ad2d-ee297571949f.gif" alt="Banners and hanging lanterns swaying on the 1/16 voxel grid with realtime shader shadows" width="776"></p>
+
 Brings banners, raid captain head banners, hanging chains & lanterns, hanging plants, underwater plants, cobwebs, grass/flower/crop foliage parting, static 3D voxel blocks, leashes, third-person fishing lines, and player capes to life on the crisp 1/16 world block grid — preserving real vanilla patterns and resource-pack textures while staying safe for vanilla servers and shader packs.
+
+<p><img src="https://media.forgecdn.net/attachments/description/1916022/description_305844b3-47f1-4f48-aa1f-cb059992161e.gif" alt="Hanging chains, lanterns, soul lanterns, and glow-berry cave vines swaying in 1/16 voxels" width="776"></p>
+<p><img src="https://media.forgecdn.net/attachments/description/1916022/description_8ddd76ee-9887-4406-a856-f1dbaeef5f1b.gif" alt="Walking through golden wheat and wildflowers parting smoothly in 1/16 voxel steps" width="776"></p>
 
 ## Features
 

@@ -1,14 +1,22 @@
 Vanilla banners, hanging chains and lanterns, vines, kelp, cobwebs, grass, crops, leashes, fishing lines, and player capes respond to wind, currents, gravity, and entity contact — voxelized onto the crisp 1/16 world block grid instead of smooth slanted meshes.
 
+<p><img src="https://media.forgecdn.net/attachments/description/1916022/description_73dcc123-c005-41f0-ad2d-ee297571949f.gif" alt="Banners and hanging lanterns swaying on the 1/16 voxel grid with realtime shader shadows" width="776"></p>
+
 Every moving object keeps its real vanilla shape, patterns, and resource-pack textures while swaying in coherent gusts, rain, and thunderstorms, with automatic indoor shelter detection, realtime shader shadows, and configurable simulation rate (default 20 Hz).
 
 ## Features
 
 - **Banners and Raid Captain head banners** — Floor (16 directions), wall (4 directions), and raid captain banners billow in the wind while preserving every vanilla pattern, dye layer, and resource-pack texture.
 - **Hanging chains and lanterns** — Free-hanging ceiling chains, lanterns, and soul lanterns swing like pendulums according to chain length; floor lanterns, horizontal chains, and floor-to-ceiling chain columns stay untouched vanilla blocks.
+- **Hanging plants & cobwebs** — Vines, glow-berry cave vines, weeping/twisting vines, hanging roots, and cobwebs sway in the breeze and react when entities brush past.
+
+<p><img src="https://media.forgecdn.net/attachments/description/1916022/description_305844b3-47f1-4f48-aa1f-cb059992161e.gif" alt="Hanging chains, lanterns, soul lanterns, and glow-berry cave vines swaying in 1/16 voxels" width="776"></p>
+
 - **Static 3D voxel blocks & modded cross-block auto support** — Chains, hanging lantern links, grass, flowers, crops, sugar cane, and compatible modded cross (`X`), crop (`#`), and `ChainBlock` blocks gain crisp 1/16 voxel depth directly inside terrain chunks, with a configurable block blacklist.
 - **Grass, flower, and crop foliage parting** — Walking or sprinting through nearby grass, flowers, crops, and sugar cane parts them smoothly in 1/16 voxels. Under active shader packs, `AUTO` keeps static 3D shells synced with shader wind waving (overrideable with `FORCE_ON`).
-- **Hanging plants & cobwebs** — Vines, glow-berry cave vines, weeping/twisting vines, hanging roots, and cobwebs sway in the breeze and react when entities brush past.
+
+<p><img src="https://media.forgecdn.net/attachments/description/1916022/description_8ddd76ee-9887-4406-a856-f1dbaeef5f1b.gif" alt="Walking through golden wheat and wildflowers parting smoothly in 1/16 voxel steps" width="776"></p>
+
 - **Underwater plants** — Kelp, seagrass, and live cross corals sway in underwater currents and entity wakes (`AUTO` yields cleanly to active shader packs so static 3D shells match shader water waves).
 - **Leashes and third-person fishing lines** — Leashes and third-person or other players' fishing lines drape as 1/16 world-aligned voxel cords with natural sag; your own first-person fishing line stays vanilla for an unobstructed view.
 - **Player capes** — Equipped capes ripple in the wind as 1/16 voxel cloth and automatically yield to Wavey Capes, Physics Mod, or Cloth Cloaks when installed.
