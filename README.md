@@ -16,7 +16,7 @@ Brings banners, raid captain head banners, hanging chains & lanterns, hanging pl
 
 ## Requirements
 
-- [Cubic](https://www.curseforge.com/minecraft/mc-mods/cubic) (`>= 1.0.0 < 2.0.0`)
+- [Cubic Lib](https://www.curseforge.com/minecraft/mc-mods/cubic-lib) (`>= 1.0.0 < 2.0.0`)
 - Fabric builds also require Fabric API and Forge Config API Port.
 
 ## License
